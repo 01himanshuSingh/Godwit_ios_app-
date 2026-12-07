@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { ScrollView, StyleSheet } from 'react-native';
 
 import { CurrentTripCard, CurrentTripEmptyCard } from '@/features/home/components/CurrentTripCard';
@@ -10,7 +10,7 @@ import { HomeQuickActions } from '@/features/home/components/HomeQuickActions';
 import { HomeScreenSkeleton } from '@/features/home/components/HomeScreenSkeleton';
 import { PaymentsDueCard } from '@/features/home/components/PaymentsDueCard';
 import { useHomeTabBarScrollProps } from '@/features/home/tabBar/HomeTabBarVisibility';
-import { RequestsScreen } from '@/features/requests';
+import { requestMainTab } from '@/features/home/tabBar/mainTabSelection';
 import { familyLabelFromClientName } from '@/lib/firebase/clients';
 import { getHomePaymentsDueSafe } from '@/lib/firebase/payments';
 import { getClientCurrentTripCardSafe } from '@/lib/firebase/sales/currentTrip';
@@ -31,7 +31,6 @@ export function HomeScreen() {
   const router = useRouter();
   const fontsLoaded = useGodwitFonts();
   const { profile, isHydrating } = useActiveClientProfile();
-  const [showRequests, setShowRequests] = useState(false);
   const tabBarScroll = useHomeTabBarScrollProps();
 
   /** Real magic-link session only — never fall back to a hardcoded test client. */
@@ -41,11 +40,7 @@ export function HomeScreen() {
   const hasProfileName = Boolean(profile?.name?.trim());
 
   const handleNewRequest = useCallback(() => {
-    setShowRequests(true);
-  }, []);
-
-  const handleRequestsBack = useCallback(() => {
-    setShowRequests(false);
+    requestMainTab('requests');
   }, []);
 
   const profileResolveQuery = useQuery({
@@ -122,10 +117,6 @@ export function HomeScreen() {
     hasTerminalError: currentTripQuery.isError,
   });
   const hasIdentity = Boolean(sessionHome);
-
-  if (showRequests) {
-    return <RequestsScreen onBack={handleRequestsBack} />;
-  }
 
   if (startingLoad) {
     return <ScreenBootLoader accessibilityLabel="Loading your Godwit home" />;

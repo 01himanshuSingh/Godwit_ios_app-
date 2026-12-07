@@ -1,11 +1,12 @@
 /**
  * Payments → Invoice detail card + PDF actions.
- * Type scale from invoice-detail spec; CRM fields only (no invented copy).
+ * Responsive type scale for mobile readability; CRM fields only.
  */
 import Feather from '@expo/vector-icons/Feather';
 import { useMemo, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
+import { paymentsTypeScaleForWidth } from '@/features/profile/payments/paymentsTypeScale';
 import type { ClientInvoiceDetail } from '@/lib/firebase/payments';
 import { downloadSaleVoucherPdf, openSaleVoucherPdf } from '@/lib/firebase/sales/getSaleVoucherPdf';
 import { colors } from '@/ui/tokens/colors';
@@ -23,7 +24,6 @@ function layoutForWidth(width: number) {
     padH: narrow ? 18 : 22,
     padV: narrow ? 20 : 24,
     radius: narrow ? 18 : 20,
-    amountSize: narrow ? 10 : 11,
   };
 }
 
@@ -36,24 +36,26 @@ function valueFont(weight: FieldValueWeight) {
 function Field({
   label,
   value,
+  labelSize,
   valueSize,
   valueWeight,
 }: {
   label: string;
   value: string;
+  labelSize: number;
   valueSize: number;
   valueWeight: FieldValueWeight;
 }) {
   return (
     <View style={styles.field}>
-      <Text style={styles.fieldLabel}>{label}</Text>
+      <Text style={[styles.fieldLabel, { fontSize: labelSize }]}>{label}</Text>
       <Text
         style={[
           styles.fieldValue,
           {
             fontFamily: valueFont(valueWeight),
             fontSize: valueSize,
-            lineHeight: valueSize + 4,
+            lineHeight: valueSize + 5,
           },
         ]}
         selectable
@@ -73,6 +75,7 @@ function documentUrl(invoice: ClientInvoiceDetail): string | null {
 export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
   const { width } = useWindowDimensions();
   const layout = useMemo(() => layoutForWidth(width), [width]);
+  const type = useMemo(() => paymentsTypeScaleForWidth(width), [width]);
   const [busy, setBusy] = useState<'view' | 'share' | 'download' | null>(null);
   const docUrl = documentUrl(invoice);
   const fileLabel = invoice.invoiceNumber || 'invoice';
@@ -121,8 +124,15 @@ export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
         ]}
       >
         <View style={styles.brandBlock}>
-          <Text style={styles.brand}>G O D W I T</Text>
-          <Text style={styles.tagline}>Private travel management</Text>
+          <Text style={[styles.brand, { fontSize: type.invoiceBrand }]}>G O D W I T</Text>
+          <Text
+            style={[
+              styles.tagline,
+              { fontSize: type.invoiceTagline, lineHeight: type.invoiceTaglineLine },
+            ]}
+          >
+            Private travel management
+          </Text>
         </View>
 
         <View style={styles.rule} />
@@ -131,17 +141,25 @@ export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
           <Field
             label="INVOICE NUMBER"
             value={invoice.invoiceNumber}
-            valueSize={12}
+            labelSize={type.invoiceFieldLabel}
+            valueSize={type.invoiceValueStrong}
             valueWeight="semibold"
           />
           {invoice.clientName.trim() ? (
-            <Field label="CLIENT" value={invoice.clientName} valueSize={11} valueWeight="medium" />
+            <Field
+              label="CLIENT"
+              value={invoice.clientName}
+              labelSize={type.invoiceFieldLabel}
+              valueSize={type.invoiceValue}
+              valueWeight="medium"
+            />
           ) : null}
           {invoice.issueDateLabel ? (
             <Field
               label="ISSUE DATE"
               value={invoice.issueDateLabel}
-              valueSize={11}
+              labelSize={type.invoiceFieldLabel}
+              valueSize={type.invoiceValue}
               valueWeight="regular"
             />
           ) : null}
@@ -149,12 +167,19 @@ export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
             <Field
               label="TRIP REFERENCE"
               value={invoice.tripReference}
-              valueSize={11}
+              labelSize={type.invoiceFieldLabel}
+              valueSize={type.invoiceValue}
               valueWeight="regular"
             />
           ) : null}
           {invoice.currency.trim() ? (
-            <Field label="CURRENCY" value={invoice.currency} valueSize={11} valueWeight="regular" />
+            <Field
+              label="CURRENCY"
+              value={invoice.currency}
+              labelSize={type.invoiceFieldLabel}
+              valueSize={type.invoiceValue}
+              valueWeight="regular"
+            />
           ) : null}
         </View>
 
@@ -163,20 +188,35 @@ export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
             <View style={styles.rule} />
 
             <View style={styles.lineHeader}>
-              <Text style={styles.colHeader}>ITEM / SERVICE</Text>
-              <Text style={styles.colHeader}>AMOUNT</Text>
+              <Text style={[styles.colHeader, { fontSize: type.invoiceColHeader }]}>
+                ITEM / SERVICE
+              </Text>
+              <Text style={[styles.colHeader, { fontSize: type.invoiceColHeader }]}>AMOUNT</Text>
             </View>
 
             <View style={styles.lines}>
               {invoice.lineItems.map((line, index) => (
                 <View key={`${line.description}-${index}`} style={styles.lineRow}>
-                  <Text style={styles.lineDesc} numberOfLines={3} ellipsizeMode="tail">
+                  <Text
+                    style={[
+                      styles.lineDesc,
+                      {
+                        fontSize: type.invoiceLineDesc,
+                        lineHeight: type.invoiceLineDescLine,
+                      },
+                    ]}
+                    numberOfLines={3}
+                    ellipsizeMode="tail"
+                  >
                     {line.description}
                   </Text>
                   <Text
                     style={[
                       styles.lineAmount,
-                      { fontSize: layout.amountSize, lineHeight: layout.amountSize + 4 },
+                      {
+                        fontSize: type.invoiceLineAmount,
+                        lineHeight: type.invoiceLineAmount + 4,
+                      },
                     ]}
                     numberOfLines={1}
                   >
@@ -202,8 +242,16 @@ export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
             (pressed || busy === 'view') && styles.pressed,
           ]}
         >
-          <Feather name="file-text" size={16} color={colors.primaryForeground} />
-          <Text style={styles.primaryLabel}>
+          <Feather name="file-text" size={17} color={colors.primaryForeground} />
+          <Text
+            style={[
+              styles.primaryLabel,
+              {
+                fontSize: type.invoicePrimaryBtn,
+                lineHeight: type.invoicePrimaryBtnLine,
+              },
+            ]}
+          >
             {busy === 'view' ? 'Opening…' : 'View invoice PDF'}
           </Text>
         </Pressable>
@@ -221,8 +269,18 @@ export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
               (pressed || busy === 'share') && styles.pressed,
             ]}
           >
-            <Feather name="share" size={14} color={colors.forest} />
-            <Text style={styles.secondaryLabel}>{busy === 'share' ? 'Sharing…' : 'Share'}</Text>
+            <Feather name="share" size={15} color={colors.forest} />
+            <Text
+              style={[
+                styles.secondaryLabel,
+                {
+                  fontSize: type.invoiceSecondaryBtn,
+                  lineHeight: type.invoiceSecondaryBtnLine,
+                },
+              ]}
+            >
+              {busy === 'share' ? 'Sharing…' : 'Share'}
+            </Text>
           </Pressable>
 
           <Pressable
@@ -237,8 +295,16 @@ export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
               (pressed || busy === 'download') && styles.pressed,
             ]}
           >
-            <Feather name="download" size={14} color={colors.forest} />
-            <Text style={styles.secondaryLabel}>
+            <Feather name="download" size={15} color={colors.forest} />
+            <Text
+              style={[
+                styles.secondaryLabel,
+                {
+                  fontSize: type.invoiceSecondaryBtn,
+                  lineHeight: type.invoiceSecondaryBtnLine,
+                },
+              ]}
+            >
               {busy === 'download' ? 'Saving…' : 'Download'}
             </Text>
           </Pressable>
@@ -265,14 +331,11 @@ const styles = StyleSheet.create({
   },
   brand: {
     fontFamily: fontFamily.cormorant.medium,
-    fontSize: 11,
     letterSpacing: 3.2,
     color: colors.forest,
   },
   tagline: {
     fontFamily: fontFamily.manrope.regular,
-    fontSize: 8,
-    lineHeight: 11,
     color: colors.muted,
   },
   rule: {
@@ -289,7 +352,6 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 9,
     letterSpacing: 1,
     color: colors.muted,
     textTransform: 'uppercase',
@@ -305,7 +367,6 @@ const styles = StyleSheet.create({
   },
   colHeader: {
     fontFamily: fontFamily.manrope.semibold,
-    fontSize: 9,
     letterSpacing: 0.9,
     color: colors.muted,
     textTransform: 'uppercase',
@@ -324,8 +385,6 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     fontFamily: fontFamily.manrope.regular,
-    fontSize: 10,
-    lineHeight: 14,
     color: colors.forest,
   },
   lineAmount: {
@@ -340,7 +399,7 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     width: '100%',
-    minHeight: 52,
+    minHeight: 54,
     borderRadius: 14,
     backgroundColor: colors.forest,
     flexDirection: 'row',
@@ -352,8 +411,6 @@ const styles = StyleSheet.create({
   },
   primaryLabel: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 12,
-    lineHeight: 16,
     color: colors.primaryForeground,
   },
   secondaryRow: {
@@ -362,7 +419,7 @@ const styles = StyleSheet.create({
   },
   secondaryBtn: {
     flex: 1,
-    minHeight: 48,
+    minHeight: 50,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.forest,
@@ -376,8 +433,6 @@ const styles = StyleSheet.create({
   },
   secondaryLabel: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 11,
-    lineHeight: 15,
     color: colors.forest,
   },
   pressed: {

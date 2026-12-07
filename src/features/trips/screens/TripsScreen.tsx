@@ -2,7 +2,7 @@ import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
-import { RequestsScreen } from '@/features/requests';
+import { requestMainTab } from '@/features/home/tabBar/mainTabSelection';
 import { TripsExceptionCard } from '@/features/trips/components/TripsExceptionCard';
 import { UpcomingTripsList } from '@/features/trips/components/UpcomingTripsList';
 import type { ClientSaleTrip } from '@/lib/firebase/sales/getClientUpcomingSales';
@@ -23,7 +23,6 @@ export function TripsScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const [segment, setSegment] = useState<TripsSegment>('upcoming');
-  const [showRequests, setShowRequests] = useState(false);
   const { profile, isHydrating } = useActiveClientProfile();
   const pagePad = width < 360 ? 16 : width >= 768 ? 32 : 24;
   const headerTop = width < 360 ? 16 : width >= 768 ? 28 : 22;
@@ -59,16 +58,8 @@ export function TripsScreen() {
   );
 
   const handleNewRequest = useCallback(() => {
-    setShowRequests(true);
+    requestMainTab('requests');
   }, []);
-
-  const handleRequestsBack = useCallback(() => {
-    setShowRequests(false);
-  }, []);
-
-  if (showRequests) {
-    return <RequestsScreen onBack={handleRequestsBack} />;
-  }
 
   /** Session boot → bird loader. Segment list waits → skeleton inside list. */
   if (isHydrating) {

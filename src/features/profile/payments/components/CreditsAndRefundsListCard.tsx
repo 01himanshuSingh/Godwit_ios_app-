@@ -1,12 +1,21 @@
 /**
  * Payments → CREDITS AND REFUNDS (tab body).
  * White card of return-icon rows + DIRECT REMITTANCES chrome + in-card Load more.
- * CRM CreditRefundItem fields only.
+ * CRM CreditRefundItem fields only. Responsive type for mobile.
  */
 import Feather from '@expo/vector-icons/Feather';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useMemo } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
 import { CreditRefundRow } from '@/features/profile/payments/components/CreditRefundRow';
+import { paymentsTypeScaleForWidth } from '@/features/profile/payments/paymentsTypeScale';
 import type { CreditRefundItem } from '@/lib/firebase/payments';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
@@ -28,26 +37,34 @@ export function CreditsAndRefundsListCard({
   onLoadMore,
   isScanning = false,
 }: CreditsAndRefundsListCardProps) {
+  const { width } = useWindowDimensions();
+  const type = useMemo(() => paymentsTypeScaleForWidth(width), [width]);
   const showBusyEmpty = (isLoading || isScanning) && items.length === 0;
 
   return (
     <View style={styles.section}>
       <View style={styles.header}>
-        <Text style={styles.sectionLabel}>CREDITS AND REFUNDS</Text>
-        {items.length > 0 ? <Text style={styles.remittanceLabel}>DIRECT REMITTANCES</Text> : null}
+        <Text style={[styles.sectionLabel, { fontSize: type.section }]}>CREDITS AND REFUNDS</Text>
+        {items.length > 0 ? (
+          <Text style={[styles.remittanceLabel, { fontSize: type.sectionMeta }]}>
+            DIRECT REMITTANCES
+          </Text>
+        ) : null}
       </View>
 
       <View style={styles.card}>
         {showBusyEmpty ? (
           <View style={styles.emptyScanning}>
             <ActivityIndicator color={colors.forest} />
-            <Text style={styles.empty}>
+            <Text style={[styles.empty, { fontSize: type.body, lineHeight: type.bodyLine }]}>
               {isScanning ? 'Looking for credits and refunds…' : 'Loading credits…'}
             </Text>
           </View>
         ) : items.length === 0 ? (
           <View style={styles.emptyWrap}>
-            <Text style={styles.empty}>No credits or refunds yet.</Text>
+            <Text style={[styles.empty, { fontSize: type.body, lineHeight: type.bodyLine }]}>
+              No credits or refunds yet.
+            </Text>
           </View>
         ) : (
           items.map((item, index) => (
@@ -74,8 +91,15 @@ export function CreditsAndRefundsListCard({
                   <ActivityIndicator size="small" color={colors.forest} />
                 ) : (
                   <>
-                    <Text style={styles.loadMoreLabel}>Load more</Text>
-                    <Feather name="chevron-down" size={14} color={colors.forest} />
+                    <Text
+                      style={[
+                        styles.loadMoreLabel,
+                        { fontSize: type.loadMore, lineHeight: type.loadMoreLine },
+                      ]}
+                    >
+                      Load more
+                    </Text>
+                    <Feather name="chevron-down" size={15} color={colors.forest} />
                   </>
                 )}
               </View>
@@ -100,7 +124,6 @@ const styles = StyleSheet.create({
   },
   sectionLabel: {
     fontFamily: fontFamily.manrope.semibold,
-    fontSize: 9,
     letterSpacing: 0.9,
     color: colors.muted,
     textTransform: 'uppercase',
@@ -108,7 +131,6 @@ const styles = StyleSheet.create({
   },
   remittanceLabel: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 9,
     letterSpacing: 0.7,
     color: colors.muted,
     textTransform: 'uppercase',
@@ -134,7 +156,6 @@ const styles = StyleSheet.create({
   },
   empty: {
     fontFamily: fontFamily.manrope.regular,
-    fontSize: 11,
     color: colors.muted,
   },
   loadMoreDivider: {
@@ -145,7 +166,7 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   loadMoreRow: {
-    minHeight: 44,
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -154,8 +175,6 @@ const styles = StyleSheet.create({
   },
   loadMoreLabel: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 11,
-    lineHeight: 15,
     color: colors.forest,
   },
 });

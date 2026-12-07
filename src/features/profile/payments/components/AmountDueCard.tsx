@@ -1,11 +1,12 @@
 /**
  * Payments → Amount due hero (client ledger).
- * Type scale: label 9 · badge 9 · amount 25 serif · body 11 · footer 10.
+ * Responsive type scale for mobile readability.
  */
 import Feather from '@expo/vector-icons/Feather';
 import { useMemo } from 'react';
 import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
+import { paymentsTypeScaleForWidth } from '@/features/profile/payments/paymentsTypeScale';
 import type { ClientPaymentsCard } from '@/lib/firebase/payments';
 import { formatNextPaymentDueLabel } from '@/lib/firebase/payments';
 import { colors } from '@/ui/tokens/colors';
@@ -19,8 +20,7 @@ type AmountDueCardProps = {
 
 export function AmountDueCard({ card, nextPaymentDue }: AmountDueCardProps) {
   const { width } = useWindowDimensions();
-  const amountSize = width < 360 ? 22 : 25;
-  const amountLineHeight = width < 360 ? 28 : 30;
+  const type = useMemo(() => paymentsTypeScaleForWidth(width), [width]);
 
   const dueFooter = useMemo(
     () => formatNextPaymentDueLabel(nextPaymentDue ?? card.nextPaymentDue),
@@ -30,7 +30,9 @@ export function AmountDueCard({ card, nextPaymentDue }: AmountDueCardProps) {
   if (card.tag === 'none' && !card.hasLedger) {
     return (
       <View style={styles.emptyCard}>
-        <Text style={styles.empty}>No payments yet.</Text>
+        <Text style={[styles.empty, { fontSize: type.body, lineHeight: type.bodyLine }]}>
+          No payments yet.
+        </Text>
       </View>
     );
   }
@@ -40,16 +42,20 @@ export function AmountDueCard({ card, nextPaymentDue }: AmountDueCardProps) {
   return (
     <View style={styles.card} accessibilityRole="summary">
       <View style={styles.labelRow}>
-        <Text style={styles.label}>{heading}</Text>
+        <Text style={[styles.label, { fontSize: type.heroLabel }]}>{heading}</Text>
         {card.tagLabel ? (
           <View style={styles.tag}>
-            <Text style={styles.tagLabel}>{card.tagLabel}</Text>
+            <Text
+              style={[styles.tagLabel, { fontSize: type.heroTag, lineHeight: type.heroTagLine }]}
+            >
+              {card.tagLabel}
+            </Text>
           </View>
         ) : null}
       </View>
 
       <Text
-        style={[styles.amount, { fontSize: amountSize, lineHeight: amountLineHeight }]}
+        style={[styles.amount, { fontSize: type.heroAmount, lineHeight: type.heroAmountLine }]}
         numberOfLines={1}
         adjustsFontSizeToFit
         minimumFontScale={0.7}
@@ -57,14 +63,23 @@ export function AmountDueCard({ card, nextPaymentDue }: AmountDueCardProps) {
         {card.amountDueLabel}
       </Text>
 
-      <Text style={styles.body}>Each currency is shown separately, exactly as invoiced.</Text>
+      <Text style={[styles.body, { fontSize: type.heroBody, lineHeight: type.heroBodyLine }]}>
+        Each currency is shown separately, exactly as invoiced.
+      </Text>
 
       {dueFooter ? (
         <>
           <View style={styles.divider} />
           <View style={styles.footerRow}>
-            <Feather name="calendar" size={11} color="rgba(247, 246, 244, 0.7)" />
-            <Text style={styles.footer}>{dueFooter}</Text>
+            <Feather name="calendar" size={13} color="rgba(247, 246, 244, 0.7)" />
+            <Text
+              style={[
+                styles.footer,
+                { fontSize: type.heroFooter, lineHeight: type.heroFooterLine },
+              ]}
+            >
+              {dueFooter}
+            </Text>
           </View>
         </>
       ) : null}
@@ -93,7 +108,6 @@ const styles = StyleSheet.create({
   },
   empty: {
     fontFamily: fontFamily.manrope.regular,
-    fontSize: 11,
     color: colors.muted,
     textAlign: 'center',
   },
@@ -106,7 +120,6 @@ const styles = StyleSheet.create({
   },
   label: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 9,
     letterSpacing: 0.9,
     color: 'rgba(247, 246, 244, 0.72)',
     textTransform: 'uppercase',
@@ -119,8 +132,6 @@ const styles = StyleSheet.create({
   },
   tagLabel: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 9,
-    lineHeight: 11,
     color: colors.forest,
   },
   amount: {
@@ -130,8 +141,6 @@ const styles = StyleSheet.create({
   },
   body: {
     fontFamily: fontFamily.manrope.regular,
-    fontSize: 11,
-    lineHeight: 15,
     color: 'rgba(247, 246, 244, 0.62)',
     maxWidth: 320,
   },
@@ -149,8 +158,6 @@ const styles = StyleSheet.create({
   footer: {
     flex: 1,
     fontFamily: fontFamily.manrope.regular,
-    fontSize: 10,
-    lineHeight: 14,
     color: 'rgba(247, 246, 244, 0.7)',
   },
 });

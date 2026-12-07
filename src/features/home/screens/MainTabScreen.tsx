@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { HomeTabBar } from '@/features/home/components/HomeTabBar';
@@ -6,19 +6,34 @@ import { HomeScreen } from '@/features/home/screens/HomeScreen';
 import { HomeTabBarVisibilityProvider } from '@/features/home/tabBar/HomeTabBarVisibility';
 import {
   isMainTabKey,
+  isPersistentMainTabKey,
   subscribeMainTabRequest,
   takePendingMainTab,
   type MainTabKey,
+  type PersistentMainTabKey,
 } from '@/features/home/tabBar/mainTabSelection';
 import { MessagesScreen } from '@/features/messages';
 import { ProfileScreen } from '@/features/profile/screens/ProfileScreen';
+import { RequestsScreen } from '@/features/requests';
 import { TripsScreen } from '@/features/trips/screens/TripsScreen';
 import { useGodwitFonts } from '@/ui/fonts/useGodwitFonts';
 import { colors } from '@/ui/tokens/colors';
 
+function initialTab(): MainTabKey {
+  return takePendingMainTab() ?? 'home';
+}
+
 function MainTabBody() {
   const fontsLoaded = useGodwitFonts();
-  const [activeTab, setActiveTab] = useState<MainTabKey>(() => takePendingMainTab() ?? 'home');
+  const [activeTab, setActiveTab] = useState<MainTabKey>(initialTab);
+  /** Tab to restore when leaving the Request flow via back. */
+  const previousPersistentTabRef = useRef<PersistentMainTabKey>('home');
+
+  useEffect(() => {
+    if (isPersistentMainTabKey(activeTab)) {
+      previousPersistentTabRef.current = activeTab;
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     // Initial tab already read via useState lazy init (`takePendingMainTab`).
@@ -31,6 +46,10 @@ function MainTabBody() {
   const handleTabPress = useCallback((tabKey: string) => {
     if (!isMainTabKey(tabKey)) return;
     setActiveTab(tabKey);
+  }, []);
+
+  const handleRequestsBack = useCallback(() => {
+    setActiveTab(previousPersistentTabRef.current);
   }, []);
 
   if (!fontsLoaded) {
@@ -46,6 +65,7 @@ function MainTabBody() {
       <View style={styles.body}>
         {activeTab === 'home' ? <HomeScreen /> : null}
         {activeTab === 'trips' ? <TripsScreen /> : null}
+        {activeTab === 'requests' ? <RequestsScreen onBack={handleRequestsBack} /> : null}
         {activeTab === 'messages' ? <MessagesScreen /> : null}
         {activeTab === 'profile' ? <ProfileScreen /> : null}
       </View>

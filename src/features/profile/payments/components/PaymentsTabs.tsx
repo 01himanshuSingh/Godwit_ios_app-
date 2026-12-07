@@ -1,10 +1,11 @@
 /**
  * Payments section tabs — Upcoming / Invoices / Received / Credits.
- * Active 11 semibold · inactive 11 medium.
- * Plain View (not nested ScrollView) so parent stickyHeaderIndices works.
+ * Responsive type scale for mobile readability.
  */
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useMemo } from 'react';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
+import { paymentsTypeScaleForWidth } from '@/features/profile/payments/paymentsTypeScale';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -23,6 +24,9 @@ type PaymentsTabsProps = {
 };
 
 export function PaymentsTabs({ active, onChange }: PaymentsTabsProps) {
+  const { width } = useWindowDimensions();
+  const type = useMemo(() => paymentsTypeScaleForWidth(width), [width]);
+
   return (
     <View style={styles.root} accessibilityRole="tablist">
       {TABS.map((tab) => {
@@ -35,7 +39,15 @@ export function PaymentsTabs({ active, onChange }: PaymentsTabsProps) {
             onPress={() => onChange(tab.id)}
             style={styles.hit}
           >
-            <Text style={[styles.label, selected && styles.labelActive]}>{tab.label}</Text>
+            <Text
+              style={[
+                styles.label,
+                { fontSize: type.tab, lineHeight: type.tabLine },
+                selected && styles.labelActive,
+              ]}
+            >
+              {tab.label}
+            </Text>
             <View style={[styles.underline, selected && styles.underlineActive]} />
           </Pressable>
         );
@@ -49,7 +61,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     flexWrap: 'nowrap',
-    gap: 22,
+    gap: 20,
     backgroundColor: colors.background,
   },
   hit: {
@@ -58,8 +70,6 @@ const styles = StyleSheet.create({
   },
   label: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 11,
-    lineHeight: 15,
     color: colors.muted,
     paddingBottom: 10,
   },

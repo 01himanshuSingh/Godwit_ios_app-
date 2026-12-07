@@ -1,11 +1,12 @@
 /**
- * One credits/refunds row — return icon · Refund · date·doc·particulars · –USD + status.
- * CRM CreditRefundItem fields only.
+ * One credits/refunds row — return icon · Refund · date·doc·particulars · amount + status.
+ * CRM CreditRefundItem fields only. Responsive type for mobile.
  */
 import Feather from '@expo/vector-icons/Feather';
-import { memo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { memo, useMemo } from 'react';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
+import { paymentsTypeScaleForWidth } from '@/features/profile/payments/paymentsTypeScale';
 import type { CreditRefundItem } from '@/lib/firebase/payments';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
@@ -16,6 +17,8 @@ type CreditRefundRowProps = {
 };
 
 function CreditRefundRowComponent({ item, showDivider }: CreditRefundRowProps) {
+  const { width } = useWindowDimensions();
+  const type = useMemo(() => paymentsTypeScaleForWidth(width), [width]);
   const status = item.statusLabel?.trim();
 
   return (
@@ -23,15 +26,23 @@ function CreditRefundRowComponent({ item, showDivider }: CreditRefundRowProps) {
       {showDivider ? <View style={styles.divider} /> : null}
       <View style={styles.row}>
         <View style={styles.iconWell}>
-          <Feather name="corner-down-left" size={16} color={colors.forest} />
+          <Feather name="corner-down-left" size={17} color={colors.forest} />
         </View>
 
         <View style={styles.textCol}>
-          <Text style={styles.title} numberOfLines={1} ellipsizeMode="tail">
+          <Text
+            style={[styles.title, { fontSize: type.title, lineHeight: type.titleLine }]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
             {item.title}
           </Text>
           {item.subtitle?.trim() ? (
-            <Text style={styles.subtitle} numberOfLines={1} ellipsizeMode="tail">
+            <Text
+              style={[styles.subtitle, { fontSize: type.subtitle, lineHeight: type.subtitleLine }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
               {item.subtitle.trim()}
             </Text>
           ) : null}
@@ -39,7 +50,7 @@ function CreditRefundRowComponent({ item, showDivider }: CreditRefundRowProps) {
 
         <View style={styles.amountCol}>
           <Text
-            style={styles.amount}
+            style={[styles.amount, { fontSize: type.amount, lineHeight: type.amountLine }]}
             numberOfLines={1}
             adjustsFontSizeToFit
             minimumFontScale={0.75}
@@ -48,7 +59,11 @@ function CreditRefundRowComponent({ item, showDivider }: CreditRefundRowProps) {
           </Text>
           {status ? (
             <View style={styles.badge}>
-              <Text style={styles.badgeLabel}>{status.toUpperCase()}</Text>
+              <Text
+                style={[styles.badgeLabel, { fontSize: type.badge, lineHeight: type.badgeLine }]}
+              >
+                {status.toUpperCase()}
+              </Text>
             </View>
           ) : null}
         </View>
@@ -65,12 +80,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     paddingHorizontal: 14,
-    paddingVertical: 14,
+    paddingVertical: 15,
   },
   iconWell: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.sand,
@@ -79,30 +94,24 @@ const styles = StyleSheet.create({
   textCol: {
     flex: 1,
     minWidth: 0,
-    gap: 3,
+    gap: 4,
   },
   title: {
     fontFamily: fontFamily.manrope.semibold,
-    fontSize: 12,
-    lineHeight: 16,
     color: colors.forest,
   },
   subtitle: {
     fontFamily: fontFamily.manrope.regular,
-    fontSize: 10,
-    lineHeight: 14,
     color: colors.muted,
   },
   amountCol: {
     alignItems: 'flex-end',
     gap: 6,
     flexShrink: 0,
-    maxWidth: 128,
+    maxWidth: 136,
   },
   amount: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 12,
-    lineHeight: 16,
     color: colors.forest,
     textAlign: 'right',
   },
@@ -114,13 +123,11 @@ const styles = StyleSheet.create({
   },
   badgeLabel: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 9,
-    lineHeight: 11,
     letterSpacing: 0.4,
     color: colors.forest,
   },
   divider: {
-    marginLeft: 66,
+    marginLeft: 68,
     height: StyleSheet.hairlineWidth,
     backgroundColor: colors.border,
   },

@@ -1,11 +1,12 @@
 /**
  * One payments-received row — bank icon · title · date·doc·particulars · amount + status.
- * CRM PaymentReceivedItem fields only.
+ * CRM PaymentReceivedItem fields only. Responsive type for mobile.
  */
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { memo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { memo, useMemo } from 'react';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
+import { paymentsTypeScaleForWidth } from '@/features/profile/payments/paymentsTypeScale';
 import type { PaymentReceivedItem } from '@/lib/firebase/payments';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
@@ -16,6 +17,8 @@ type PaymentReceivedRowProps = {
 };
 
 function PaymentReceivedRowComponent({ item, showDivider }: PaymentReceivedRowProps) {
+  const { width } = useWindowDimensions();
+  const type = useMemo(() => paymentsTypeScaleForWidth(width), [width]);
   const status = item.statusLabel?.trim();
 
   return (
@@ -23,27 +26,44 @@ function PaymentReceivedRowComponent({ item, showDivider }: PaymentReceivedRowPr
       {showDivider ? <View style={styles.divider} /> : null}
       <View style={styles.row}>
         <View style={styles.iconWell}>
-          <MaterialCommunityIcons name="bank-outline" size={18} color={colors.forest} />
+          <MaterialCommunityIcons name="bank-outline" size={19} color={colors.forest} />
         </View>
 
         <View style={styles.textCol}>
-          <Text style={styles.title} numberOfLines={1} ellipsizeMode="tail">
+          <Text
+            style={[styles.title, { fontSize: type.title, lineHeight: type.titleLine }]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
             {item.title}
           </Text>
           {item.subtitle?.trim() ? (
-            <Text style={styles.subtitle} numberOfLines={1} ellipsizeMode="tail">
+            <Text
+              style={[styles.subtitle, { fontSize: type.subtitle, lineHeight: type.subtitleLine }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
               {item.subtitle.trim()}
             </Text>
           ) : null}
         </View>
 
         <View style={styles.amountCol}>
-          <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+          <Text
+            style={[styles.amount, { fontSize: type.amount, lineHeight: type.amountLine }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+          >
             {item.amountLabel}
           </Text>
           {status ? (
             <View style={styles.badge}>
-              <Text style={styles.badgeLabel}>{status.toUpperCase()}</Text>
+              <Text
+                style={[styles.badgeLabel, { fontSize: type.badge, lineHeight: type.badgeLine }]}
+              >
+                {status.toUpperCase()}
+              </Text>
             </View>
           ) : null}
         </View>
@@ -60,12 +80,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     paddingHorizontal: 14,
-    paddingVertical: 14,
+    paddingVertical: 15,
   },
   iconWell: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.sand,
@@ -74,30 +94,24 @@ const styles = StyleSheet.create({
   textCol: {
     flex: 1,
     minWidth: 0,
-    gap: 3,
+    gap: 4,
   },
   title: {
     fontFamily: fontFamily.manrope.semibold,
-    fontSize: 12,
-    lineHeight: 16,
     color: colors.forest,
   },
   subtitle: {
     fontFamily: fontFamily.manrope.regular,
-    fontSize: 10,
-    lineHeight: 14,
     color: colors.muted,
   },
   amountCol: {
     alignItems: 'flex-end',
     gap: 6,
     flexShrink: 0,
-    maxWidth: 118,
+    maxWidth: 128,
   },
   amount: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 12,
-    lineHeight: 16,
     color: colors.forest,
     textAlign: 'right',
   },
@@ -109,13 +123,11 @@ const styles = StyleSheet.create({
   },
   badgeLabel: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 9,
-    lineHeight: 11,
     letterSpacing: 0.4,
     color: colors.forest,
   },
   divider: {
-    marginLeft: 66,
+    marginLeft: 68,
     height: StyleSheet.hairlineWidth,
     backgroundColor: colors.border,
   },

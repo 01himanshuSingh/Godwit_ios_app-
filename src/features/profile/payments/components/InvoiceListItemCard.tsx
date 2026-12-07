@@ -1,11 +1,12 @@
 /**
  * One invoice row inside the shared Invoices card.
- * CRM: title, invoiceNo, issuedAtLabel, amountLabel.
+ * CRM: title, invoiceNo, issuedAtLabel, amountLabel. Responsive type for mobile.
  */
 import Feather from '@expo/vector-icons/Feather';
 import { memo, useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
+import { paymentsTypeScaleForWidth } from '@/features/profile/payments/paymentsTypeScale';
 import type { ClientInvoiceItem } from '@/lib/firebase/payments';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
@@ -21,6 +22,9 @@ function InvoiceListItemCardComponent({
   onPress,
   showDivider = false,
 }: InvoiceListItemCardProps) {
+  const { width } = useWindowDimensions();
+  const type = useMemo(() => paymentsTypeScaleForWidth(width), [width]);
+
   const metaLine = useMemo(() => {
     const bits = [item.invoiceNo?.trim(), item.issuedAtLabel?.trim()].filter(Boolean);
     return bits.length ? bits.join(' · ') : null;
@@ -37,15 +41,23 @@ function InvoiceListItemCardComponent({
       >
         <View style={styles.row}>
           <View style={styles.iconWell}>
-            <Feather name="file-text" size={16} color={colors.forest} />
+            <Feather name="file-text" size={17} color={colors.forest} />
           </View>
 
           <View style={styles.copy}>
-            <Text style={styles.title} numberOfLines={1} ellipsizeMode="tail">
+            <Text
+              style={[styles.title, { fontSize: type.title, lineHeight: type.titleLine }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
               {item.title}
             </Text>
             {metaLine ? (
-              <Text style={styles.meta} numberOfLines={1} ellipsizeMode="tail">
+              <Text
+                style={[styles.meta, { fontSize: type.subtitle, lineHeight: type.subtitleLine }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 {metaLine}
               </Text>
             ) : null}
@@ -53,7 +65,7 @@ function InvoiceListItemCardComponent({
 
           <View style={styles.trailing}>
             <Text
-              style={styles.amount}
+              style={[styles.amount, { fontSize: type.amount, lineHeight: type.amountLine }]}
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={0.8}
@@ -79,12 +91,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     paddingHorizontal: 14,
-    paddingVertical: 14,
+    paddingVertical: 15,
   },
   iconWell: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.sand,
@@ -93,18 +105,14 @@ const styles = StyleSheet.create({
   copy: {
     flex: 1,
     minWidth: 0,
-    gap: 3,
+    gap: 4,
   },
   title: {
     fontFamily: fontFamily.manrope.semibold,
-    fontSize: 12,
-    lineHeight: 16,
     color: colors.forest,
   },
   meta: {
     fontFamily: fontFamily.manrope.regular,
-    fontSize: 10,
-    lineHeight: 14,
     color: colors.muted,
   },
   trailing: {
@@ -116,13 +124,11 @@ const styles = StyleSheet.create({
   },
   amount: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 12,
-    lineHeight: 16,
     color: colors.forest,
     textAlign: 'right',
   },
   divider: {
-    marginLeft: 66,
+    marginLeft: 68,
     height: StyleSheet.hairlineWidth,
     backgroundColor: colors.border,
   },

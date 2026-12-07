@@ -1,10 +1,11 @@
 /**
  * One upcoming-payment row: sand date block | title+subtitle | amount+status.
- * CRM fields only from UpcomingPaymentItem.
+ * CRM fields only from UpcomingPaymentItem. Responsive type for mobile.
  */
-import { memo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { memo, useMemo } from 'react';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
+import { paymentsTypeScaleForWidth } from '@/features/profile/payments/paymentsTypeScale';
 import type { UpcomingPaymentItem } from '@/lib/firebase/payments';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
@@ -14,30 +15,48 @@ type UpcomingPaymentRowProps = {
   showDivider: boolean;
 };
 
-function StatusBadge({ status, label }: { status: UpcomingPaymentItem['status']; label: string }) {
+function StatusBadge({
+  status,
+  label,
+  badgeSize,
+  badgeLine,
+}: {
+  status: UpcomingPaymentItem['status'];
+  label: string;
+  badgeSize: number;
+  badgeLine: number;
+}) {
+  const labelStyle = {
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: badgeSize,
+    lineHeight: badgeLine,
+  } as const;
+
   if (status === 'overdue') {
     return (
       <View style={[styles.badge, styles.badgeOverdue]}>
         <View style={styles.overdueDot} />
-        <Text style={styles.badgeOverdueLabel}>{label}</Text>
+        <Text style={[labelStyle, styles.badgeOverdueLabel]}>{label}</Text>
       </View>
     );
   }
   if (status === 'partial') {
     return (
       <View style={[styles.badge, styles.badgePartial]}>
-        <Text style={styles.badgePartialLabel}>{label}</Text>
+        <Text style={[labelStyle, styles.badgePartialLabel]}>{label}</Text>
       </View>
     );
   }
   return (
     <View style={[styles.badge, styles.badgeDue]}>
-      <Text style={styles.badgeDueLabel}>{label}</Text>
+      <Text style={[labelStyle, styles.badgeDueLabel]}>{label}</Text>
     </View>
   );
 }
 
 function UpcomingPaymentRowComponent({ item, showDivider }: UpcomingPaymentRowProps) {
+  const { width } = useWindowDimensions();
+  const type = useMemo(() => paymentsTypeScaleForWidth(width), [width]);
   const hasDate = Boolean(item.dayLabel?.trim() || item.monthLabel?.trim());
 
   return (
@@ -46,9 +65,17 @@ function UpcomingPaymentRowComponent({ item, showDivider }: UpcomingPaymentRowPr
       <View style={styles.row}>
         {hasDate ? (
           <View style={styles.dateBlock}>
-            {item.dayLabel?.trim() ? <Text style={styles.day}>{item.dayLabel.trim()}</Text> : null}
+            {item.dayLabel?.trim() ? (
+              <Text style={[styles.day, { fontSize: type.dateDay, lineHeight: type.dateDayLine }]}>
+                {item.dayLabel.trim()}
+              </Text>
+            ) : null}
             {item.monthLabel?.trim() ? (
-              <Text style={styles.month}>{item.monthLabel.trim()}</Text>
+              <Text
+                style={[styles.month, { fontSize: type.dateMonth, lineHeight: type.dateMonthLine }]}
+              >
+                {item.monthLabel.trim()}
+              </Text>
             ) : null}
           </View>
         ) : (
@@ -56,11 +83,17 @@ function UpcomingPaymentRowComponent({ item, showDivider }: UpcomingPaymentRowPr
         )}
 
         <View style={styles.textCol}>
-          <Text style={styles.title} numberOfLines={2}>
+          <Text
+            style={[styles.title, { fontSize: type.title, lineHeight: type.titleLine }]}
+            numberOfLines={2}
+          >
             {item.title}
           </Text>
           {item.subtitle?.trim() ? (
-            <Text style={styles.subtitle} numberOfLines={2}>
+            <Text
+              style={[styles.subtitle, { fontSize: type.subtitle, lineHeight: type.subtitleLine }]}
+              numberOfLines={2}
+            >
               {item.subtitle.trim()}
             </Text>
           ) : null}
@@ -68,14 +101,19 @@ function UpcomingPaymentRowComponent({ item, showDivider }: UpcomingPaymentRowPr
 
         <View style={styles.amountCol}>
           <Text
-            style={styles.amount}
+            style={[styles.amount, { fontSize: type.amount, lineHeight: type.amountLine }]}
             numberOfLines={1}
             adjustsFontSizeToFit
             minimumFontScale={0.75}
           >
             {item.amountLabel}
           </Text>
-          <StatusBadge status={item.status} label={item.statusLabel} />
+          <StatusBadge
+            status={item.status}
+            label={item.statusLabel}
+            badgeSize={type.badge}
+            badgeLine={type.badgeLine}
+          />
         </View>
       </View>
     </View>
@@ -90,10 +128,10 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 12,
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 15,
   },
   dateBlock: {
-    width: 44,
+    width: 48,
     borderRadius: 10,
     backgroundColor: colors.sand,
     alignItems: 'center',
@@ -103,19 +141,15 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   dateBlockEmpty: {
-    width: 44,
+    width: 48,
     flexShrink: 0,
   },
   day: {
     fontFamily: fontFamily.manrope.semibold,
-    fontSize: 13,
-    lineHeight: 16,
     color: colors.forest,
   },
   month: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 9,
-    lineHeight: 11,
     letterSpacing: 0.6,
     color: colors.muted,
     textTransform: 'uppercase',
@@ -124,32 +158,26 @@ const styles = StyleSheet.create({
   textCol: {
     flex: 1,
     minWidth: 0,
-    gap: 3,
+    gap: 4,
     paddingTop: 2,
   },
   title: {
     fontFamily: fontFamily.manrope.semibold,
-    fontSize: 12,
-    lineHeight: 16,
     color: colors.forest,
   },
   subtitle: {
     fontFamily: fontFamily.manrope.regular,
-    fontSize: 10,
-    lineHeight: 14,
     color: colors.muted,
   },
   amountCol: {
     alignItems: 'flex-end',
     gap: 6,
     flexShrink: 0,
-    maxWidth: 118,
+    maxWidth: 128,
     paddingTop: 2,
   },
   amount: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 12,
-    lineHeight: 16,
     color: colors.forest,
     textAlign: 'right',
   },
@@ -165,9 +193,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.sand,
   },
   badgeDueLabel: {
-    fontFamily: fontFamily.manrope.medium,
-    fontSize: 9,
-    lineHeight: 11,
     color: colors.forest,
   },
   badgeOverdue: {
@@ -182,22 +207,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#8B3A3A',
   },
   badgeOverdueLabel: {
-    fontFamily: fontFamily.manrope.medium,
-    fontSize: 9,
-    lineHeight: 11,
     color: '#8B3A3A',
   },
   badgePartial: {
     backgroundColor: '#E8E6EF',
   },
   badgePartialLabel: {
-    fontFamily: fontFamily.manrope.medium,
-    fontSize: 9,
-    lineHeight: 11,
     color: colors.muted,
   },
   divider: {
-    marginLeft: 72,
+    marginLeft: 76,
     height: StyleSheet.hairlineWidth,
     backgroundColor: colors.border,
   },

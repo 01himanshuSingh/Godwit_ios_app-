@@ -3,9 +3,18 @@
  * White card + client-side page window over CRM UpcomingPaymentItem rows.
  */
 import Feather from '@expo/vector-icons/Feather';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useMemo } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
 import { UpcomingPaymentRow } from '@/features/profile/payments/components/UpcomingPaymentRow';
+import { paymentsTypeScaleForWidth } from '@/features/profile/payments/paymentsTypeScale';
 import type { UpcomingPaymentItem } from '@/lib/firebase/payments';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
@@ -26,19 +35,26 @@ export function UpcomingPaymentsListCard({
   isFetchingMore = false,
   onLoadMore,
 }: UpcomingPaymentsListCardProps) {
+  const { width } = useWindowDimensions();
+  const type = useMemo(() => paymentsTypeScaleForWidth(width), [width]);
+
   return (
     <View style={styles.section}>
-      <Text style={styles.sectionLabel}>UPCOMING PAYMENTS</Text>
+      <Text style={[styles.sectionLabel, { fontSize: type.section }]}>UPCOMING PAYMENTS</Text>
 
       <View style={styles.card}>
         {isLoading && items.length === 0 ? (
           <View style={styles.emptyScanning}>
             <ActivityIndicator color={colors.forest} />
-            <Text style={styles.empty}>Loading upcoming payments…</Text>
+            <Text style={[styles.empty, { fontSize: type.body, lineHeight: type.bodyLine }]}>
+              Loading upcoming payments…
+            </Text>
           </View>
         ) : items.length === 0 ? (
           <View style={styles.emptyWrap}>
-            <Text style={styles.empty}>No upcoming payments.</Text>
+            <Text style={[styles.empty, { fontSize: type.body, lineHeight: type.bodyLine }]}>
+              No upcoming payments.
+            </Text>
           </View>
         ) : (
           items.map((item, index) => (
@@ -65,8 +81,15 @@ export function UpcomingPaymentsListCard({
                   <ActivityIndicator size="small" color={colors.forest} />
                 ) : (
                   <>
-                    <Text style={styles.loadMoreLabel}>Load more</Text>
-                    <Feather name="chevron-down" size={14} color={colors.forest} />
+                    <Text
+                      style={[
+                        styles.loadMoreLabel,
+                        { fontSize: type.loadMore, lineHeight: type.loadMoreLine },
+                      ]}
+                    >
+                      Load more
+                    </Text>
+                    <Feather name="chevron-down" size={15} color={colors.forest} />
                   </>
                 )}
               </View>
@@ -85,7 +108,6 @@ const styles = StyleSheet.create({
   },
   sectionLabel: {
     fontFamily: fontFamily.manrope.semibold,
-    fontSize: 9,
     letterSpacing: 0.9,
     color: colors.muted,
     textTransform: 'uppercase',
@@ -110,7 +132,6 @@ const styles = StyleSheet.create({
   },
   empty: {
     fontFamily: fontFamily.manrope.regular,
-    fontSize: 11,
     color: colors.muted,
   },
   loadMoreDivider: {
@@ -121,7 +142,7 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   loadMoreRow: {
-    minHeight: 44,
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -130,8 +151,6 @@ const styles = StyleSheet.create({
   },
   loadMoreLabel: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 11,
-    lineHeight: 15,
     color: colors.forest,
   },
 });

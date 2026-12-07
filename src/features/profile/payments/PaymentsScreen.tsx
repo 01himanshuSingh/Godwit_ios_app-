@@ -10,7 +10,7 @@
  */
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { ProfileSectionShell } from '@/features/profile/components/ProfileSectionShell';
 import { AccountStatementSheet } from '@/features/profile/payments/components/AccountStatementSheet';
@@ -25,6 +25,7 @@ import {
   type PaymentsTabId,
 } from '@/features/profile/payments/components/PaymentsTabs';
 import { UpcomingPaymentsListCard } from '@/features/profile/payments/components/UpcomingPaymentsListCard';
+import { paymentsTypeScaleForWidth } from '@/features/profile/payments/paymentsTypeScale';
 import {
   classifyPaymentsLoadError,
   getClientCreditsAndRefundsPage,
@@ -82,6 +83,8 @@ function toException(error: unknown, fallbackMessage: string): TabException {
 
 export function PaymentsScreen() {
   const { profile, isHydrating } = useActiveClientProfile();
+  const { width } = useWindowDimensions();
+  const type = useMemo(() => paymentsTypeScaleForWidth(width), [width]);
   const adminId = profile?.adminId?.trim() ?? '';
   const clientId = profile?.clientId?.trim() ?? '';
   const hasScope = Boolean(adminId && clientId);
@@ -513,7 +516,14 @@ export function PaymentsScreen() {
             onPress={() => setStatementOpen(true)}
           >
             <View style={styles.statementPill}>
-              <Text style={styles.statementLabel}>Account / statement</Text>
+              <Text
+                style={[
+                  styles.statementLabel,
+                  { fontSize: type.statement, lineHeight: type.statementLine },
+                ]}
+              >
+                Account / statement
+              </Text>
             </View>
           </Pressable>
         }
@@ -547,8 +557,6 @@ const styles = StyleSheet.create({
   },
   statementLabel: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 10,
-    lineHeight: 13,
     color: colors.forest,
   },
   stack: {
