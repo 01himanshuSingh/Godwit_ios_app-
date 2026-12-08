@@ -17,6 +17,11 @@ type OptionSelectFieldProps = {
   onChange: (next: string) => void;
   placeholder: string;
   optional?: boolean;
+  /**
+   * When true, emit `option.id` instead of `option.label`
+   * (e.g. phone dial codes where label is "+91 · India").
+   */
+  emitId?: boolean;
   error?: string | null;
 };
 
@@ -27,6 +32,7 @@ function OptionSelectFieldComponent({
   onChange,
   placeholder,
   optional = false,
+  emitId = false,
   error,
 }: OptionSelectFieldProps) {
   const { width } = useWindowDimensions();
@@ -96,7 +102,7 @@ function OptionSelectFieldComponent({
                 accessibilityRole="button"
                 accessibilityState={{ selected: isSelected }}
                 onPress={() => {
-                  onChange(option.label);
+                  onChange(emitId ? option.id : option.label);
                   setOpen(false);
                 }}
                 style={[styles.option, isSelected && styles.optionSelected]}

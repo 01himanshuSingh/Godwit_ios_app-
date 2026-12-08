@@ -1,5 +1,5 @@
 /**
- * Customer / traveller CRM reads.
+ * Customer / traveller CRM reads + client-app create.
  *
  * Path: admins/{adminId}/customers
  *
@@ -7,6 +7,11 @@
  *     types → travellerTypes.ts
  *     map   → mapCustomerToTraveller.ts
  *     fetch → getTravellersForClient.ts
+ *
+ *   create (Client App):
+ *     types → createClientTravellerTypes.ts
+ *     write → createClientTraveller.ts
+ *     errors → mapCreateClientTravellerError.ts
  *
  *   detail:
  *     types → travellerPersonalDetailsTypes.ts
@@ -46,6 +51,19 @@ export type { ClientTraveller, GetTravellersForClientResult } from './travellerT
 export { mapCustomerDocToTraveller } from './mapCustomerToTraveller';
 
 export { getTravellersForClient, getTravellersForClientSafe } from './getTravellersForClient';
+
+export type {
+  CreateClientTravellerInput,
+  CreateClientTravellerResult,
+  CreateClientTravellerErrorKind,
+} from './createClientTravellerTypes';
+
+export { createClientTraveller, createClientTravellerSafe } from './createClientTraveller';
+
+export {
+  classifyCreateClientTravellerError,
+  mapCreateClientTravellerErrorToMessage,
+} from './mapCreateClientTravellerError';
 
 export {
   classifyTravellersLoadError,

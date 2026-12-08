@@ -1,10 +1,9 @@
 /**
- * Expandable Travel Documents — nested doc cards with status pills.
+ * Expandable Travel Documents — Passports / Visas (+ other) with Add CTAs.
  * Only renders fields present on TravelDocItem (real CRM data).
- * Visual styles on View; Pressable is a plain touch wrapper.
  */
 import Feather from '@expo/vector-icons/Feather';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   LayoutAnimation,
   Platform,
@@ -27,6 +26,8 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 type TravelDocumentsCardProps = {
   travelDocs: TravellerTravelDocs;
   initiallyExpanded?: boolean;
+  onAddPassport?: () => void;
+  onAddVisa?: () => void;
 };
 
 function StatusBadge({ status }: { status: TravelDocStatus }) {
@@ -41,7 +42,7 @@ function StatusBadge({ status }: { status: TravelDocStatus }) {
     return (
       <View style={[styles.badge, styles.badgeRenew]}>
         <Feather name="clock" size={9} color={colors.forest} />
-        <Text style={styles.badgeRenewLabel}>Renew soon</Text>
+        <Text style={styles.badgeRenewLabel}>Expiring</Text>
       </View>
     );
   }
@@ -54,7 +55,7 @@ function StatusBadge({ status }: { status: TravelDocStatus }) {
   }
   return (
     <View style={[styles.badge, styles.badgeUnknown]}>
-      <Text style={styles.badgeUnknownLabel}>Unknown</Text>
+      <Text style={styles.badgeUnknownLabel}>Pending</Text>
     </View>
   );
 }
@@ -126,12 +127,53 @@ function DocItemCard({ item }: { item: TravelDocItem }) {
   );
 }
 
+function SectionHeader({
+  title,
+  onAdd,
+  addLabel,
+}: {
+  title: string;
+  onAdd?: () => void;
+  addLabel: string;
+}) {
+  return (
+    <View style={styles.sectionHeader}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {onAdd ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={addLabel}
+          hitSlop={8}
+          onPress={onAdd}
+          style={styles.addChipPressable}
+        >
+          <View style={styles.addChip}>
+            <Feather name="plus" size={12} color={colors.forest} />
+            <Text style={styles.addChipLabel}>Add</Text>
+          </View>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 export function TravelDocumentsCard({
   travelDocs,
   initiallyExpanded = true,
+  onAddPassport,
+  onAddVisa,
 }: TravelDocumentsCardProps) {
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const summary = travelDocs.summaryLine?.trim() || null;
+
+  const { passports, visas, other } = useMemo(() => {
+    const items = travelDocs.items ?? [];
+    return {
+      passports: items.filter((i) => i.type === 'passport'),
+      visas: items.filter((i) => i.type === 'visa'),
+      other: items.filter((i) => i.type !== 'passport' && i.type !== 'visa'),
+    };
+  }, [travelDocs.items]);
 
   const toggle = () => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -153,7 +195,7 @@ export function TravelDocumentsCard({
           <View style={styles.headerTrailing}>
             <View style={styles.managedBadge}>
               <Feather name="lock" size={9} color={colors.forest} />
-              <Text style={styles.managedLabel}>Managed by Godwit</Text>
+              <Text style={styles.managedLabel}>CRM synced</Text>
             </View>
             <Feather name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color="#C4C0B8" />
           </View>
@@ -163,21 +205,47 @@ export function TravelDocumentsCard({
 
       {expanded ? (
         <View style={styles.body}>
-          {travelDocs.items.length === 0 ? (
-            <Text style={styles.empty}>No travel documents on file yet.</Text>
-          ) : (
-            <View style={styles.docList}>
-              {travelDocs.items.map((item) => (
-                <DocItemCard key={item.id} item={item} />
-              ))}
+          <View style={styles.group}>
+            <SectionHeader title="Passports" onAdd={onAddPassport} addLabel="Add passport" />
+            {passports.length === 0 ? (
+              <Text style={styles.empty}>No passports on file yet.</Text>
+            ) : (
+              <View style={styles.docList}>
+                {passports.map((item) => (
+                  <DocItemCard key={item.id} item={item} />
+                ))}
+              </View>
+            )}
+          </View>
+
+          <View style={styles.group}>
+            <SectionHeader title="Visas" onAdd={onAddVisa} addLabel="Add visa" />
+            {visas.length === 0 ? (
+              <Text style={styles.empty}>No visas on file yet.</Text>
+            ) : (
+              <View style={styles.docList}>
+                {visas.map((item) => (
+                  <DocItemCard key={item.id} item={item} />
+                ))}
+              </View>
+            )}
+          </View>
+
+          {other.length > 0 ? (
+            <View style={styles.group}>
+              <Text style={styles.sectionTitle}>Other</Text>
+              <View style={styles.docList}>
+                {other.map((item) => (
+                  <DocItemCard key={item.id} item={item} />
+                ))}
+              </View>
             </View>
-          )}
+          ) : null}
 
           <View style={styles.footer}>
             <Feather name="info" size={13} color={colors.muted} />
             <Text style={styles.footerText}>
-              A new or renewed document is uploaded securely by your Godwit team — request the
-              change below.
+              Uploads use the same passport and visa fields as Godwit CRM Preferences & Documents.
             </Text>
           </View>
         </View>
@@ -244,7 +312,42 @@ const styles = StyleSheet.create({
   },
   body: {
     marginTop: 14,
+    gap: 18,
+  },
+  group: {
+    gap: 10,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 12,
+  },
+  sectionTitle: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 12,
+    lineHeight: 16,
+    color: colors.forest,
+  },
+  addChipPressable: {
+    flexShrink: 0,
+  },
+  addChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.forest,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  addChipLabel: {
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 11,
+    lineHeight: 14,
+    color: colors.forest,
   },
   docList: {
     gap: 10,
@@ -377,6 +480,6 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.manrope.regular,
     fontSize: 10,
     color: colors.muted,
-    paddingVertical: 8,
+    paddingVertical: 4,
   },
 });

@@ -2,12 +2,16 @@
  * Travellers empty success state — no linked customers for this client.
  */
 import Feather from '@expo/vector-icons/Feather';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
-export function TravellersEmptyCard() {
+type TravellersEmptyCardProps = {
+  onAddTraveller?: () => void;
+};
+
+export function TravellersEmptyCard({ onAddTraveller }: TravellersEmptyCardProps) {
   return (
     <View style={styles.card} accessibilityRole="summary">
       <View style={styles.iconWell}>
@@ -15,8 +19,21 @@ export function TravellersEmptyCard() {
       </View>
       <Text style={styles.title}>No travellers linked to this client yet.</Text>
       <Text style={styles.body}>
-        Liaise with your concierge to add family members or entourage manifests.
+        Add family members or companions so they appear here and in your Godwit profile.
       </Text>
+      {onAddTraveller ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Add traveller"
+          onPress={onAddTraveller}
+          style={styles.ctaPressable}
+        >
+          <View style={styles.cta}>
+            <Feather name="plus" size={16} color={colors.sand} />
+            <Text style={styles.ctaLabel}>Add traveller</Text>
+          </View>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -57,5 +74,27 @@ const styles = StyleSheet.create({
     color: colors.muted,
     textAlign: 'center',
     maxWidth: 280,
+  },
+  ctaPressable: {
+    marginTop: 8,
+    width: '100%',
+    maxWidth: 240,
+  },
+  cta: {
+    minHeight: 44,
+    borderRadius: 999,
+    backgroundColor: colors.forest,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+  },
+  ctaLabel: {
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 14,
+    lineHeight: 18,
+    color: colors.sand,
   },
 });

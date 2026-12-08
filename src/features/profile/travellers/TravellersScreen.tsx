@@ -9,9 +9,11 @@
  *
  * Never invents travellers; never surfaces adminId / clientId / raw DB errors.
  */
+import Feather from '@expo/vector-icons/Feather';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { useMemo } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ProfileSectionShell } from '@/features/profile/components/ProfileSectionShell';
 import { TravellerListCard } from '@/features/profile/travellers/components/TravellerListCard';
@@ -25,6 +27,8 @@ import {
 } from '@/lib/firebase/customers';
 import { useActiveClientProfile } from '@/lib/session/useActiveClientProfile';
 import { isScreenBooting, ScreenBootLoader } from '@/ui/loading';
+import { colors } from '@/ui/tokens/colors';
+import { fontFamily } from '@/ui/tokens/typography';
 
 export function TravellersScreen() {
   const router = useRouter();
@@ -37,6 +41,10 @@ export function TravellersScreen() {
     const id = traveller.customerId?.trim();
     if (!id) return;
     router.push(`/profile/travellers/${encodeURIComponent(id)}`);
+  };
+
+  const openAddTraveller = () => {
+    router.push('/profile/travellers/add');
   };
 
   const { data, isPending, isError, error, refetch, isFetching } = useQuery({
@@ -84,6 +92,7 @@ export function TravellersScreen() {
 
   const showEmpty = !exception && travellers.length === 0;
   const showList = !exception && travellers.length > 0;
+  const canAdd = hasScope && !exception;
 
   return (
     <ProfileSectionShell
@@ -91,6 +100,21 @@ export function TravellersScreen() {
       subtitle="Details, travel documents, loyalty and preferences."
       backLabel="Profile"
       layoutPreset="travellers"
+      titleTrailing={
+        canAdd ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Add traveller"
+            hitSlop={8}
+            onPress={openAddTraveller}
+          >
+            <View style={styles.addPill}>
+              <Feather name="plus" size={14} color={colors.forest} />
+              <Text style={styles.addLabel}>Add</Text>
+            </View>
+          </Pressable>
+        ) : null
+      }
     >
       {exception ? (
         <TravellersExceptionCard
@@ -101,7 +125,7 @@ export function TravellersScreen() {
         />
       ) : null}
 
-      {showEmpty ? <TravellersEmptyCard /> : null}
+      {showEmpty ? <TravellersEmptyCard onAddTraveller={openAddTraveller} /> : null}
 
       {showList ? (
         <TravellerListCard travellers={travellers} onPressTraveller={openTraveller} />
@@ -109,3 +133,23 @@ export function TravellersScreen() {
     </ProfileSectionShell>
   );
 }
+
+const styles = StyleSheet.create({
+  addPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.forest,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  addLabel: {
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 12,
+    lineHeight: 16,
+    color: colors.forest,
+  },
+});

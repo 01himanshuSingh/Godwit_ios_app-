@@ -10,6 +10,7 @@
  * Never invents identity; never surfaces adminId / customerId / raw DB errors.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 
@@ -33,13 +34,13 @@ import {
   getTravellerHotelPrefsSafe,
   getTravellerLoyaltySafe,
   getTravellerPersonalDetailsSafe,
-  getTravellerTravelDocsSafe,
   mapTravellerDetailLoadErrorToMessage,
   updateTravellerAirlinePref,
   updateTravellerHotelPref,
   type TravellerAirlinePrefField,
   type TravellerHotelPrefField,
 } from '@/lib/firebase/customers';
+import { TravellerDocsApi } from '@/lib/firebase/travellerDocs';
 import { useActiveClientProfile } from '@/lib/session/useActiveClientProfile';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
@@ -49,6 +50,7 @@ type TravellerDetailScreenProps = {
 };
 
 export function TravellerDetailScreen({ customerId }: TravellerDetailScreenProps) {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { profile, isHydrating } = useActiveClientProfile();
   const adminId = profile?.adminId?.trim() ?? '';
@@ -58,6 +60,7 @@ export function TravellerDetailScreen({ customerId }: TravellerDetailScreenProps
 
   const hotelsQueryKey = ['profile', 'traveller', 'hotels', adminId, cid] as const;
   const airlinesQueryKey = ['profile', 'traveller', 'airlines', adminId, cid] as const;
+  const travelDocsQueryKey = ['profile', 'traveller', 'travel-docs', adminId, cid] as const;
 
   const detailsQuery = useQuery({
     queryKey: ['profile', 'traveller', adminId, cid],
@@ -71,8 +74,8 @@ export function TravellerDetailScreen({ customerId }: TravellerDetailScreenProps
   const profileReady = !isHydrating && hasScope && detailsQuery.isSuccess && Boolean(details);
 
   const travelDocsQuery = useQuery({
-    queryKey: ['profile', 'traveller', 'travel-docs', adminId, cid],
-    queryFn: () => getTravellerTravelDocsSafe(adminId, cid),
+    queryKey: travelDocsQueryKey,
+    queryFn: () => TravellerDocsApi.list(adminId, cid),
     enabled: profileReady,
     retry: 2,
   });
@@ -259,9 +262,27 @@ export function TravellerDetailScreen({ customerId }: TravellerDetailScreenProps
             travelDocsQuery.isPending && !travelDocsQuery.data ? (
               <TravellerDetailSkeleton />
             ) : travelDocs ? (
-              <TravelDocumentsCard travelDocs={travelDocs} initiallyExpanded />
+              <TravelDocumentsCard
+                travelDocs={travelDocs}
+                initiallyExpanded
+                onAddPassport={() =>
+                  router.push(`/profile/travellers/${encodeURIComponent(cid)}/passport`)
+                }
+                onAddVisa={() => router.push(`/profile/travellers/${encodeURIComponent(cid)}/visa`)}
+              />
             ) : (
-              <Text style={styles.tabEmpty}>No travel documents available yet.</Text>
+              <TravelDocumentsCard
+                travelDocs={{
+                  customerId: cid,
+                  items: [],
+                  summaryLine: '0 on file',
+                }}
+                initiallyExpanded
+                onAddPassport={() =>
+                  router.push(`/profile/travellers/${encodeURIComponent(cid)}/passport`)
+                }
+                onAddVisa={() => router.push(`/profile/travellers/${encodeURIComponent(cid)}/visa`)}
+              />
             )
           ) : null}
 

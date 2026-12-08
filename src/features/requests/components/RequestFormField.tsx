@@ -26,6 +26,8 @@ type RequestFormFieldProps = {
   multiline?: boolean;
   minHeight?: number;
   autoCapitalize?: TextInputProps['autoCapitalize'];
+  keyboardType?: TextInputProps['keyboardType'];
+  autoCorrect?: TextInputProps['autoCorrect'];
   returnKeyType?: TextInputProps['returnKeyType'];
   accessibilityLabel?: string;
   error?: string | null;
@@ -40,6 +42,8 @@ function RequestFormFieldComponent({
   multiline = false,
   minHeight,
   autoCapitalize = 'sentences',
+  keyboardType = 'default',
+  autoCorrect,
   returnKeyType = 'done',
   accessibilityLabel,
   error,
@@ -70,6 +74,8 @@ function RequestFormFieldComponent({
         multiline={multiline}
         textAlignVertical={multiline ? 'top' : 'center'}
         autoCapitalize={autoCapitalize}
+        keyboardType={keyboardType}
+        autoCorrect={autoCorrect}
         returnKeyType={multiline ? 'default' : returnKeyType}
         accessibilityLabel={accessibilityLabel ?? label}
         onFocus={() => setFocused(true)}
