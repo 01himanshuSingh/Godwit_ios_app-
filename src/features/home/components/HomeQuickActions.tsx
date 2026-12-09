@@ -1,5 +1,5 @@
 /**
- * Home quick actions — New request + Payments.
+ * Home quick actions — Book hotel + Payments.
  * Visual styles on View; Pressable is a plain touch wrapper only.
  */
 import Feather from '@expo/vector-icons/Feather';
@@ -11,11 +11,11 @@ import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
 type HomeQuickActionsProps = {
-  onNewRequest?: () => void;
+  onBookHotel?: () => void;
   onPayments?: () => void;
 };
 
-export function HomeQuickActions({ onNewRequest, onPayments }: HomeQuickActionsProps) {
+export function HomeQuickActions({ onBookHotel, onPayments }: HomeQuickActionsProps) {
   const { width } = useWindowDimensions();
   const inset = useMemo(() => homeContentInset(width), [width]);
 
@@ -23,8 +23,8 @@ export function HomeQuickActions({ onNewRequest, onPayments }: HomeQuickActionsP
     <View style={[styles.row, { paddingHorizontal: inset }]}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="New request"
-        onPress={onNewRequest}
+        accessibilityLabel="Book hotel"
+        onPress={onBookHotel}
         style={styles.pressable}
       >
         <View style={[styles.tile, styles.tilePrimary]}>
@@ -32,7 +32,7 @@ export function HomeQuickActions({ onNewRequest, onPayments }: HomeQuickActionsP
             <Feather name="plus" size={13} color={colors.sand} />
           </View>
           <Text style={styles.primaryLabel} numberOfLines={1}>
-            New request
+            Book hotel
           </Text>
         </View>
       </Pressable>

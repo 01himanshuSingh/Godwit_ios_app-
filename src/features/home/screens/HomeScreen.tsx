@@ -106,6 +106,10 @@ export function HomeScreen() {
     router.push('/profile/payments');
   }, [router]);
 
+  const onBookHotel = useCallback(() => {
+    router.push('/book-hotel');
+  }, [router]);
+
   const paymentsLoading = ready && paymentsDueQuery.isPending && !paymentsDueQuery.data;
   /** Screen boot: fonts / session / first trip. Payments wait → skeleton below. */
   const startingLoad = isScreenBooting({
@@ -158,7 +162,7 @@ export function HomeScreen() {
         />
       )}
 
-      <HomeQuickActions onNewRequest={handleNewRequest} onPayments={onViewPayments} />
+      <HomeQuickActions onBookHotel={onBookHotel} onPayments={onViewPayments} />
 
       {paymentsLoading ? <HomeScreenSkeleton paymentsOnly /> : null}
 
