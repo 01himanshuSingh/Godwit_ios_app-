@@ -21,7 +21,7 @@ import {
   searchHotels,
   setLastHotelSearchSession,
   type HotelSearchParams,
-} from '@/api/hotelSearch';
+} from '@/features/hotel-booking/api/hotelSearch';
 import { homeContentInset } from '@/features/home/layout/homeContentInset';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';

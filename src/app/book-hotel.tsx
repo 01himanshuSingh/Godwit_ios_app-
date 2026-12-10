@@ -1,4 +1,4 @@
-import { BookHotelScreen } from '@/features/hotels/screens/BookHotelScreen';
+import { BookHotelScreen } from '@/features/hotel-booking/screens/BookHotelScreen';
 
 export default function BookHotelRoute() {
   return <BookHotelScreen />;

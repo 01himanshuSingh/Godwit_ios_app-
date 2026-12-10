@@ -13,11 +13,12 @@ import {
   View,
 } from 'react-native';
 
+import { setSelectedHotelForDetails } from '@/features/hotel-booking/api/hotelDetails';
 import {
   getLastHotelSearchSession,
   parseRateAmount,
   type HotelSearchItem,
-} from '@/api/hotelSearch';
+} from '@/features/hotel-booking/api/hotelSearch';
 import { homeContentInset } from '@/features/home/layout/homeContentInset';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
@@ -153,62 +154,76 @@ export function HotelResultsScreen() {
     const isRefundable = Boolean(rate?.isRefundable);
 
     return (
-      <View style={styles.hotelCard}>
-        <HotelCardImage uri={item.thumbnails?.[0]} />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`View details for ${item.name}`}
+        onPress={() => {
+          const targetId = item.hotelId || item.id;
+          if (!targetId) return;
+          setSelectedHotelForDetails(item);
+          router.push({
+            pathname: '/hotel-details/[hotelId]',
+            params: { hotelId: targetId },
+          });
+        }}
+      >
+        <View style={styles.hotelCard}>
+          <HotelCardImage uri={item.thumbnails?.[0]} />
 
-        <View style={styles.cardBody}>
-          <Text style={styles.hotelName} numberOfLines={2}>
-            {item.name}
-          </Text>
+          <View style={styles.cardBody}>
+            <Text style={styles.hotelName} numberOfLines={2}>
+              {item.name}
+            </Text>
 
-          {starCount > 0 ? (
-            <View style={styles.starsRow} accessibilityLabel={`${starCount} star hotel`}>
-              {Array.from({ length: starCount }).map((_, idx) => (
-                <Feather key={`star-${idx}`} name="star" size={13} color={colors.forest} />
-              ))}
-            </View>
-          ) : null}
-
-          <View style={styles.tagsRow}>
-            {propertyTag ? (
-              <View style={styles.neutralTag}>
-                <Text style={styles.neutralTagText}>{propertyTag}</Text>
+            {starCount > 0 ? (
+              <View style={styles.starsRow} accessibilityLabel={`${starCount} star hotel`}>
+                {Array.from({ length: starCount }).map((_, idx) => (
+                  <Feather key={`star-${idx}`} name="star" size={13} color={colors.forest} />
+                ))}
               </View>
             ) : null}
-            {paymentTag ? (
-              <View style={styles.neutralTag}>
-                <Text style={styles.neutralTagText}>{paymentTag}</Text>
-              </View>
-            ) : null}
-            {isRefundable ? (
-              <View style={styles.refundableTag}>
-                <Text style={styles.refundableTagText}>REFUNDABLE</Text>
-              </View>
-            ) : null}
-          </View>
 
-          <View style={styles.cardDivider} />
-
-          <View style={styles.priceFooter}>
-            <View style={styles.priceCol}>
-              <Text style={styles.fromLabel}>FROM</Text>
-              <View style={styles.priceMainRow}>
-                <Text style={styles.totalPrice}>{totalFormatted ?? '—'}</Text>
-                {avgNightlyFormatted ? (
-                  <Text style={styles.nightlyPrice}>{avgNightlyFormatted} per night</Text>
-                ) : null}
-              </View>
-              {payAtPropertyFormatted ? (
-                <Text style={styles.payAtPropertyText}>
-                  {payAtPropertyFormatted} payable at the hotel
-                </Text>
+            <View style={styles.tagsRow}>
+              {propertyTag ? (
+                <View style={styles.neutralTag}>
+                  <Text style={styles.neutralTagText}>{propertyTag}</Text>
+                </View>
+              ) : null}
+              {paymentTag ? (
+                <View style={styles.neutralTag}>
+                  <Text style={styles.neutralTagText}>{paymentTag}</Text>
+                </View>
+              ) : null}
+              {isRefundable ? (
+                <View style={styles.refundableTag}>
+                  <Text style={styles.refundableTagText}>REFUNDABLE</Text>
+                </View>
               ) : null}
             </View>
 
-            <Feather name="chevron-right" size={16} color={colors.muted} />
+            <View style={styles.cardDivider} />
+
+            <View style={styles.priceFooter}>
+              <View style={styles.priceCol}>
+                <Text style={styles.fromLabel}>FROM</Text>
+                <View style={styles.priceMainRow}>
+                  <Text style={styles.totalPrice}>{totalFormatted ?? '—'}</Text>
+                  {avgNightlyFormatted ? (
+                    <Text style={styles.nightlyPrice}>{avgNightlyFormatted} per night</Text>
+                  ) : null}
+                </View>
+                {payAtPropertyFormatted ? (
+                  <Text style={styles.payAtPropertyText}>
+                    {payAtPropertyFormatted} payable at the hotel
+                  </Text>
+                ) : null}
+              </View>
+
+              <Feather name="chevron-right" size={16} color={colors.muted} />
+            </View>
           </View>
         </View>
-      </View>
+      </Pressable>
     );
   };
 
