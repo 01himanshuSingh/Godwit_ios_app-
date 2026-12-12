@@ -2,7 +2,6 @@ import Feather from '@expo/vector-icons/Feather';
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -113,7 +112,9 @@ export function HotelGuestsScreen() {
   const phoneError = useMemo(() => {
     const cleanCode = countryCode.replace(/\D/g, '');
     const cleanNum = phoneNumber.replace(/\D/g, '');
-    if (!cleanCode) return 'Enter a valid country code';
+    if (cleanCode.length < 1 || cleanCode.length > 4) {
+      return 'Enter a valid country code (e.g. +1 or +91)';
+    }
     if (cleanNum.length < 7) return 'Enter a valid phone number';
     return null;
   }, [countryCode, phoneNumber]);
@@ -152,10 +153,7 @@ export function HotelGuestsScreen() {
       acceptedTerms: true,
     });
 
-    Alert.alert(
-      'Guest details saved',
-      'Ready for Payment screen (S8) and createHotelBooking (S9).',
-    );
+    router.push('/hotel-payment');
   };
 
   const showEmailError = (submitted || touched.email) && Boolean(emailError);
@@ -251,6 +249,7 @@ export function HotelGuestsScreen() {
                 placeholder="+1"
                 placeholderTextColor={colors.muted}
                 keyboardType="phone-pad"
+                maxLength={5}
                 style={[styles.input, styles.countryCodeInput, showPhoneError && styles.inputError]}
               />
               <TextInput
