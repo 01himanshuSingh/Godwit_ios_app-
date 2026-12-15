@@ -1,0 +1,844 @@
+import Feather from '@expo/vector-icons/Feather';
+import * as Clipboard from 'expo-clipboard';
+import { differenceInCalendarDays, format, isValid, parseISO } from 'date-fns';
+import { Image } from 'expo-image';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useState } from 'react';
+import {
+  Alert,
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+
+import { getSelectedRoomRateForCheckout } from '@/features/hotel-booking/api/hotelAvailability';
+import { getGuestDetailsDraft } from '@/features/hotel-booking/api/hotelBooking';
+import { getSelectedHotelForDetails } from '@/features/hotel-booking/api/hotelDetails';
+import {
+  getConfirmedHotelOrder,
+  hotelConfirmationNumber,
+  type HotelOrderStatusResponse,
+} from '@/features/hotel-booking/api/hotelPayment';
+import { getActiveBookingQuote } from '@/features/hotel-booking/api/hotelPriceCheck';
+import { parseRateAmount, type HotelAddress } from '@/features/hotel-booking/api/hotelSearch';
+import { HotelSearchStateCard } from '@/features/hotel-booking/components/HotelSearchStateCard';
+import { homeContentInset } from '@/features/home/layout/homeContentInset';
+import { requestMainTab } from '@/features/home/tabBar/mainTabSelection';
+import { colors } from '@/ui/tokens/colors';
+import { fontFamily } from '@/ui/tokens/typography';
+
+function formatMoney(value: string | number | null | undefined, currency = 'USD'): string {
+  const numeric = parseRateAmount(value);
+  if (numeric === null) return '—';
+  const symbol = currency === 'USD' ? '$' : `${currency} `;
+  return `${symbol}${numeric.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function formatStayDay(value?: string | null): string | null {
+  if (!value) return null;
+  const parsed = parseISO(value);
+  return isValid(parsed) ? format(parsed, 'EEE d MMM yyyy') : value;
+}
+
+function formatLongDay(value?: string | null): string | null {
+  if (!value) return null;
+  const parsed = parseISO(value);
+  return isValid(parsed) ? format(parsed, 'd MMMM yyyy') : value;
+}
+
+function formatAddress(address?: HotelAddress | null): string | null {
+  if (!address) return null;
+  const line = [
+    address.line1,
+    address.line2,
+    address.city,
+    [address.stateProvinceCode, address.postalCode].filter(Boolean).join(' '),
+    address.countryCode,
+  ]
+    .map((part) => (typeof part === 'string' ? part.trim() : ''))
+    .filter(Boolean)
+    .join(', ');
+  return line || null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+function readString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function readBoolean(value: unknown): boolean | null {
+  return typeof value === 'boolean' ? value : null;
+}
+
+function rateBadgeLabel(rateName?: string | null): string | null {
+  if (!rateName) return null;
+  if (/flexible/i.test(rateName)) return 'Flexible';
+  if (/non[\s-]?refundable/i.test(rateName)) return 'Non-refundable';
+  return null;
+}
+
+function shortId(value: string, keep = 18): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= keep) return trimmed;
+  return `${trimmed.slice(0, keep)}...`;
+}
+
+function calendarDateStamp(value: string, time = '150000'): string {
+  return `${value.replace(/-/g, '')}T${time}Z`;
+}
+
+export function HotelConfirmedScreen() {
+  const router = useRouter();
+  const { width } = useWindowDimensions();
+  const inset = homeContentInset(width);
+  const params = useLocalSearchParams<{ orderId?: string | string[] }>();
+  const routeOrderId = Array.isArray(params.orderId) ? params.orderId[0] : params.orderId;
+
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const order: HotelOrderStatusResponse | null = getConfirmedHotelOrder();
+  const quote = getActiveBookingQuote();
+  const guestDetails = getGuestDetailsDraft();
+  const roomSelection = getSelectedRoomRateForCheckout();
+  const selectedHotel = getSelectedHotelForDetails();
+
+  const orderQuote = order?.quote;
+  const confirmationNumber = hotelConfirmationNumber(order);
+  const bookingReference = order?.bookingReference || routeOrderId || order?.orderId || '';
+  const providerReference =
+    order?.confirmation?.bookingId || order?.bookingId || order?.orderId || null;
+
+  const hotelName =
+    orderQuote?.hotelName ||
+    order?.hotelName ||
+    roomSelection?.hotelName ||
+    selectedHotel?.name ||
+    'Your hotel';
+  const checkInDate = orderQuote?.checkInDate || order?.checkInDate || quote?.checkInDate || null;
+  const checkOutDate =
+    orderQuote?.checkOutDate || order?.checkOutDate || quote?.checkOutDate || null;
+  const nights =
+    checkInDate && checkOutDate
+      ? Math.max(0, differenceInCalendarDays(parseISO(checkOutDate), parseISO(checkInDate)))
+      : 0;
+
+  const roomName =
+    orderQuote?.roomName || roomSelection?.room.roomName || quote?.roomName || 'Room';
+  const rateName = orderQuote?.rateName || roomSelection?.rate.rateName || quote?.rateName || null;
+  const bedding = roomSelection?.room.bedding || quote?.bedding || null;
+  const roomDescription = roomSelection?.room.roomDescription || quote?.roomDescription || null;
+  const hotelImage = roomSelection?.room.images?.[0] || selectedHotel?.thumbnails?.[0] || null;
+  const addressLabel = formatAddress(selectedHotel?.address);
+  const starCount = Math.min(5, Math.max(0, Math.round(selectedHotel?.starRating ?? 0)));
+
+  const currency = orderQuote?.currency || order?.currency || quote?.currency || 'USD';
+  const totalPaid =
+    orderQuote?.payNow ??
+    orderQuote?.total ??
+    order?.total ??
+    quote?.priceBreakdown?.payNow ??
+    quote?.total;
+
+  const cancellation = (() => {
+    const fromOrder = asRecord(orderQuote?.cancellationPolicy);
+    const fromQuote = asRecord(quote?.cancellationPolicy);
+    const fromRate = asRecord(roomSelection?.rate.cancellationPolicy);
+    const source = fromOrder || fromQuote || fromRate;
+    if (!source) return null;
+
+    const isRefundable =
+      readBoolean(source.isRefundable) ??
+      (typeof roomSelection?.rate.cancellationPolicy?.isRefundable === 'boolean'
+        ? roomSelection.rate.cancellationPolicy.isRefundable
+        : null);
+    const freeUntil =
+      readString(source.freeCancellationUntil) ||
+      roomSelection?.rate.cancellationPolicy?.freeCancellationUntil ||
+      null;
+    const description =
+      readString(source.description) || roomSelection?.rate.cancellationPolicy?.description || null;
+
+    return {
+      isRefundable,
+      freeUntil,
+      description,
+    };
+  })();
+
+  const guestLines =
+    guestDetails?.rooms.flatMap((room, roomIndex) =>
+      room.guests.map((guest, guestIndex) => {
+        const name = `${guest.givenName} ${guest.surname}`.trim();
+        return `Room ${roomIndex + 1}: ${name || `Guest ${guestIndex + 1}`} · Adult`;
+      }),
+    ) ?? [];
+
+  const phoneLabel = guestDetails
+    ? `+${guestDetails.holderContact.phone.countryCode} ${guestDetails.holderContact.phone.number}`
+    : null;
+
+  const mapsUrl = (() => {
+    if (selectedHotel?.location) {
+      return `https://www.google.com/maps/search/?api=1&query=${selectedHotel.location.lat},${selectedHotel.location.lng}`;
+    }
+    if (addressLabel) {
+      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addressLabel)}`;
+    }
+    return null;
+  })();
+
+  const copyValue = async (key: string, value: string) => {
+    try {
+      await Clipboard.setStringAsync(value);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((current) => (current === key ? null : current)), 1600);
+    } catch {
+      Alert.alert('Copy failed', 'Could not copy this value.');
+    }
+  };
+
+  const openTrips = () => {
+    requestMainTab('trips');
+    router.replace('/');
+  };
+
+  const addToCalendar = () => {
+    if (!checkInDate || !checkOutDate) {
+      Alert.alert('Calendar', 'Stay dates are missing for this booking.');
+      return;
+    }
+    const title = encodeURIComponent(`Hotel stay · ${hotelName}`);
+    const details = encodeURIComponent(
+      [
+        confirmationNumber ? `Confirmation ${confirmationNumber}` : null,
+        bookingReference ? `Reference ${bookingReference}` : null,
+        addressLabel,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    );
+    const dates = `${calendarDateStamp(checkInDate, '150000')}/${calendarDateStamp(checkOutDate, '120000')}`;
+    void Linking.openURL(
+      `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${dates}&details=${details}`,
+    );
+  };
+
+  if (!order || !confirmationNumber) {
+    return (
+      <View style={[styles.root, { paddingHorizontal: inset }]}>
+        <HotelSearchStateCard
+          variant="empty"
+          title="Confirmation not ready"
+          subtitle="Please wait while the hotel confirms your booking."
+          buttonLabel="Back"
+          onChangeSearch={() => router.replace('/hotel-confirming')}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.root}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[styles.content, { paddingHorizontal: inset }]}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.topBar}>
+          <View style={styles.topBarSpacer} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close confirmation"
+            onPress={openTrips}
+            style={styles.closeButton}
+          >
+            <Feather name="x" size={18} color={colors.forest} />
+          </Pressable>
+        </View>
+
+        <View style={styles.heroCard}>
+          <View style={styles.heroCheck}>
+            <Feather name="check" size={18} color={colors.primaryForeground} />
+          </View>
+          <Text style={styles.heroEyebrow}>BOOKING CONFIRMED</Text>
+          <Text style={styles.heroLabel}>HOTEL CONFIRMATION NUMBER</Text>
+          <View style={styles.heroNumberRow}>
+            <Text style={styles.heroNumber}>{confirmationNumber}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Copy confirmation number"
+              onPress={() => void copyValue('confirmation', confirmationNumber)}
+              style={styles.copyButton}
+            >
+              <Feather
+                name={copiedKey === 'confirmation' ? 'check' : 'copy'}
+                size={15}
+                color={colors.forest}
+              />
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={styles.card}>
+          <View style={styles.hotelImageWrap}>
+            {hotelImage ? (
+              <Image source={{ uri: hotelImage }} style={styles.hotelImage} contentFit="cover" />
+            ) : (
+              <View style={[styles.hotelImage, styles.hotelImageFallback]}>
+                <Feather name="image" size={22} color={colors.muted} />
+              </View>
+            )}
+            <View style={styles.hotelImageBadge}>
+              <Feather name="home" size={14} color={colors.forest} />
+            </View>
+          </View>
+
+          <Text style={styles.hotelName}>{hotelName}</Text>
+          {starCount > 0 ? (
+            <View style={styles.starRow}>
+              {Array.from({ length: starCount }).map((_, index) => (
+                <Feather key={`star-${index}`} name="star" size={13} color={colors.forest} />
+              ))}
+            </View>
+          ) : null}
+          {addressLabel ? <Text style={styles.address}>{addressLabel}</Text> : null}
+
+          <View style={styles.linkRow}>
+            {mapsUrl ? (
+              <Pressable onPress={() => void Linking.openURL(mapsUrl)}>
+                <Text style={styles.linkText}>Open in maps</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.sectionLabel}>YOUR STAY</Text>
+          <View style={styles.stayGrid}>
+            <View style={styles.stayCol}>
+              <Text style={styles.stayCaption}>Check-in</Text>
+              <Text style={styles.stayValue}>{formatStayDay(checkInDate) ?? '—'}</Text>
+            </View>
+            <View style={styles.stayCol}>
+              <Text style={styles.stayCaption}>Check-out</Text>
+              <Text style={styles.stayValue}>{formatStayDay(checkOutDate) ?? '—'}</Text>
+            </View>
+          </View>
+          <View style={styles.stayFooter}>
+            {nights > 0 ? (
+              <View style={styles.nightPill}>
+                <Text style={styles.nightPillText}>
+                  {nights} {nights === 1 ? 'night' : 'nights'}
+                </Text>
+              </View>
+            ) : (
+              <View />
+            )}
+          </View>
+        </View>
+
+        <View style={styles.card}>
+          <View style={styles.roomTitleRow}>
+            <Text style={styles.roomName}>{roomName}</Text>
+            {rateBadgeLabel(rateName) ? (
+              <View style={styles.rateBadge}>
+                <Text style={styles.rateBadgeText}>{rateBadgeLabel(rateName)}</Text>
+              </View>
+            ) : null}
+          </View>
+          {bedding ? <Text style={styles.roomMeta}>{bedding}</Text> : null}
+          {roomDescription ? <Text style={styles.roomDescription}>{roomDescription}</Text> : null}
+          {rateName ? <Text style={styles.roomRateName}>{rateName}</Text> : null}
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.sectionLabel}>GUESTS</Text>
+          {guestLines.length > 0 ? (
+            guestLines.map((line) => (
+              <Text key={line} style={styles.guestLine}>
+                {line}
+              </Text>
+            ))
+          ) : (
+            <Text style={styles.guestLine}>Guest details saved with this booking.</Text>
+          )}
+          {guestDetails?.holderContact.email ? (
+            <View style={styles.contactRow}>
+              <Feather name="mail" size={14} color={colors.muted} />
+              <Text style={styles.contactText}>{guestDetails.holderContact.email}</Text>
+            </View>
+          ) : null}
+          {phoneLabel ? (
+            <View style={styles.contactRow}>
+              <Feather name="phone" size={14} color={colors.muted} />
+              <Text style={styles.contactText}>{phoneLabel}</Text>
+            </View>
+          ) : null}
+        </View>
+
+        {cancellation ? (
+          <View style={styles.card}>
+            <View style={styles.cancelHeader}>
+              <Text style={styles.sectionLabel}>CANCELLATION</Text>
+              {cancellation.isRefundable ? (
+                <View style={styles.freeCancelBadge}>
+                  <Text style={styles.freeCancelBadgeText}>Free cancellation</Text>
+                </View>
+              ) : null}
+            </View>
+            <Text style={styles.cancelBody}>
+              {cancellation.freeUntil
+                ? `Free cancellation until ${formatLongDay(cancellation.freeUntil)}.`
+                : cancellation.description ||
+                  (cancellation.isRefundable
+                    ? 'This rate allows free cancellation.'
+                    : 'Cancellation terms apply to this rate.')}
+            </Text>
+            {cancellation.description && cancellation.freeUntil ? (
+              <Text style={styles.cancelSub}>{cancellation.description}</Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        <View style={styles.card}>
+          <Text style={styles.sectionLabel}>PAID</Text>
+          <View style={styles.paidRow}>
+            <Text style={styles.paidLabel}>Total paid</Text>
+            <Text style={styles.paidValue}>{formatMoney(totalPaid, currency)}</Text>
+          </View>
+        </View>
+
+        <View style={styles.card}>
+          <View style={styles.referenceBlock}>
+            <Text style={styles.sectionLabel}>BOOKING REFERENCE</Text>
+            <View style={styles.referenceValueRow}>
+              <Text style={styles.referenceValue}>{shortId(bookingReference, 22)}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Copy booking reference"
+                onPress={() => void copyValue('bookingReference', bookingReference)}
+                style={styles.copyButton}
+              >
+                <Feather
+                  name={copiedKey === 'bookingReference' ? 'check' : 'copy'}
+                  size={15}
+                  color={colors.forest}
+                />
+              </Pressable>
+            </View>
+          </View>
+          {providerReference ? (
+            <View style={[styles.referenceBlock, styles.referenceBlockSpaced]}>
+              <Text style={styles.sectionLabel}>PROVIDER REFERENCE</Text>
+              <Text style={styles.referenceValue}>{shortId(providerReference, 24)}</Text>
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.bottomSpacer} />
+      </ScrollView>
+
+      <View style={[styles.footer, { paddingHorizontal: inset }]}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() =>
+            Alert.alert(
+              'Voucher',
+              'PDF voucher download will be available once the voucher endpoint is ready.',
+            )
+          }
+        >
+          <View style={styles.primaryButton}>
+            <Text style={styles.primaryButtonText}>Download voucher (PDF)</Text>
+          </View>
+        </Pressable>
+
+        <View style={styles.secondaryRow}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={addToCalendar}
+            style={styles.secondaryHalf}
+          >
+            <View style={styles.secondaryButton}>
+              <Text style={styles.secondaryButtonText}>Add to calendar</Text>
+            </View>
+          </Pressable>
+          <Pressable accessibilityRole="button" onPress={openTrips} style={styles.secondaryHalf}>
+            <View style={styles.secondaryButton}>
+              <Text style={styles.secondaryButtonText}>View in Trips</Text>
+            </View>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  scroll: {
+    flex: 1,
+  },
+  content: {
+    paddingTop: 8,
+    paddingBottom: 24,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    marginBottom: 8,
+  },
+  topBarSpacer: {
+    flex: 1,
+  },
+  closeButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroCard: {
+    backgroundColor: colors.sand,
+    borderRadius: 18,
+    paddingHorizontal: 18,
+    paddingVertical: 20,
+    alignItems: 'center',
+  },
+  heroCheck: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.forest,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroEyebrow: {
+    marginTop: 12,
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 11,
+    letterSpacing: 1,
+    color: colors.forest,
+  },
+  heroLabel: {
+    marginTop: 14,
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 11,
+    letterSpacing: 0.8,
+    color: colors.fieldLabel,
+  },
+  heroNumberRow: {
+    marginTop: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  heroNumber: {
+    fontFamily: fontFamily.cormorant.medium,
+    fontSize: 28,
+    lineHeight: 34,
+    color: colors.forest,
+  },
+  copyButton: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  card: {
+    marginTop: 14,
+    backgroundColor: colors.card,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+  },
+  hotelImageWrap: {
+    borderRadius: 14,
+    overflow: 'hidden',
+    marginBottom: 14,
+  },
+  hotelImage: {
+    width: '100%',
+    height: 148,
+    backgroundColor: colors.surface,
+  },
+  hotelImageFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hotelImageBadge: {
+    position: 'absolute',
+    left: 12,
+    bottom: 12,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.sand,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hotelName: {
+    fontFamily: fontFamily.cormorant.medium,
+    fontSize: 28,
+    lineHeight: 32,
+    color: colors.forest,
+  },
+  starRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    gap: 3,
+  },
+  address: {
+    marginTop: 8,
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.muted,
+  },
+  linkRow: {
+    marginTop: 12,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 16,
+  },
+  linkText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 13,
+    color: colors.forest,
+    textDecorationLine: 'underline',
+  },
+  sectionLabel: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 11,
+    letterSpacing: 0.8,
+    color: colors.fieldLabel,
+  },
+  stayGrid: {
+    marginTop: 12,
+    flexDirection: 'row',
+    gap: 18,
+  },
+  stayCol: {
+    flex: 1,
+  },
+  stayCaption: {
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 12,
+    color: colors.muted,
+  },
+  stayValue: {
+    marginTop: 4,
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 15,
+    color: colors.forest,
+  },
+  stayFooter: {
+    marginTop: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  nightPill: {
+    backgroundColor: colors.sand,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  nightPillText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 12,
+    color: colors.forest,
+  },
+  roomTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  roomName: {
+    flex: 1,
+    fontFamily: fontFamily.cormorant.medium,
+    fontSize: 24,
+    lineHeight: 28,
+    color: colors.forest,
+  },
+  rateBadge: {
+    backgroundColor: colors.sand,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  rateBadgeText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 11,
+    color: colors.forest,
+  },
+  roomMeta: {
+    marginTop: 8,
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 14,
+    color: colors.forest,
+  },
+  roomDescription: {
+    marginTop: 4,
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.muted,
+  },
+  roomRateName: {
+    marginTop: 8,
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 12,
+    color: colors.muted,
+  },
+  guestLine: {
+    marginTop: 10,
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 14,
+    color: colors.forest,
+  },
+  contactRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  contactText: {
+    flex: 1,
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 13,
+    color: colors.muted,
+  },
+  cancelHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  freeCancelBadge: {
+    backgroundColor: '#E4EDE1',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  freeCancelBadgeText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 11,
+    color: colors.forest,
+  },
+  cancelBody: {
+    marginTop: 10,
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.forest,
+  },
+  cancelSub: {
+    marginTop: 4,
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 13,
+    color: colors.muted,
+  },
+  paidRow: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  paidLabel: {
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 14,
+    color: colors.muted,
+  },
+  paidValue: {
+    fontFamily: fontFamily.cormorant.medium,
+    fontSize: 30,
+    lineHeight: 34,
+    color: colors.forest,
+  },
+  referenceBlock: {},
+  referenceBlockSpaced: {
+    marginTop: 14,
+    paddingTop: 14,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  referenceValueRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  referenceValue: {
+    flex: 1,
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 13,
+    color: colors.forest,
+  },
+  bottomSpacer: {
+    height: 12,
+  },
+  footer: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+    backgroundColor: colors.background,
+    paddingTop: 12,
+    paddingBottom: 18,
+    gap: 10,
+  },
+  primaryButton: {
+    backgroundColor: colors.forest,
+    borderRadius: 999,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  primaryButtonText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 15,
+    color: colors.sand,
+  },
+  secondaryRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  secondaryHalf: {
+    flex: 1,
+  },
+  secondaryButton: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    borderRadius: 999,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  secondaryButtonText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 13,
+    color: colors.forest,
+  },
+});

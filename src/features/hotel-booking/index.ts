@@ -10,6 +10,7 @@ export { PriceUpdatedSheet } from './components/PriceUpdatedSheet';
 export { useAutoPriceCheck } from './hooks/useAutoPriceCheck';
 export { BookHotelScreen } from './screens/BookHotelScreen';
 export { HotelDetailsScreen } from './screens/HotelDetailsScreen';
+export { HotelConfirmedScreen } from './screens/HotelConfirmedScreen';
 export { HotelConfirmingScreen } from './screens/HotelConfirmingScreen';
 export { HotelGuestsScreen } from './screens/HotelGuestsScreen';
 export { HotelPaymentScreen } from './screens/HotelPaymentScreen';

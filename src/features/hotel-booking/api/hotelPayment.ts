@@ -47,20 +47,49 @@ export interface HotelOrderConfirmation {
   status?: string | null;
 }
 
+export interface HotelOrderQuoteSummary {
+  hotelId?: string | null;
+  hotelName?: string | null;
+  roomName?: string | null;
+  rateName?: string | null;
+  checkInDate?: string | null;
+  checkOutDate?: string | null;
+  currency?: string | null;
+  roomPrice?: string | number | null;
+  taxesAndFees?: string | number | null;
+  payNow?: string | number | null;
+  payAtProperty?: string | number | null;
+  total?: string | number | null;
+  amountCents?: number | null;
+  expiresAt?: string | null;
+  cancellationPolicy?: unknown | null;
+}
+
+export interface HotelOrderRefundSummary {
+  status?: string | null;
+  reason?: string | null;
+}
+
 export interface HotelOrderStatusResponse {
+  requestId?: string;
   orderId: string;
   state:
     | 'pending'
     | 'quoted'
     | 'payment_pending'
     | 'processing'
+    | 'paid'
+    | 'booking'
     | 'confirmed'
+    | 'failed_refunding'
     | 'refunded'
     | 'failed'
     | 'canceled'
     | string;
+  provider?: string | null;
   shouldPoll?: boolean;
   paymentStatus?: string | null;
+  quote?: HotelOrderQuoteSummary | null;
   confirmation?: HotelOrderConfirmation | null;
   confirmationNumber?: string | null;
   bookingId?: string | null;
@@ -70,6 +99,8 @@ export interface HotelOrderStatusResponse {
   checkOutDate?: string | null;
   total?: string | number | null;
   currency?: string | null;
+  refund?: HotelOrderRefundSummary | null;
+  updatedAt?: string | null;
   message?: string | null;
 }
 

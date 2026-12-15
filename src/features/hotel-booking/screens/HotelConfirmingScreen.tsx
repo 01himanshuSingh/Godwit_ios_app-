@@ -107,6 +107,10 @@ export function HotelConfirmingScreen() {
 
           if (isHotelBookingConfirmed(next)) {
             setConfirmedHotelOrder(next);
+            router.replace({
+              pathname: '/hotel-confirmed',
+              params: { orderId: orderId as string },
+            });
             return;
           }
 
@@ -127,7 +131,7 @@ export function HotelConfirmingScreen() {
     return () => {
       cancelled = true;
     };
-  }, [orderId, retryKey]);
+  }, [orderId, retryKey, router]);
 
   const hotelName =
     order?.hotelName || roomSelection?.hotelName || selectedHotel?.name || 'Your hotel';
