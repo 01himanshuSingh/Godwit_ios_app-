@@ -20,9 +20,9 @@ import {
   getPendingHotelOrder,
   hotelConfirmationNumber,
   isHotelBookingConfirmed,
-  isHotelOrderTerminal,
-  isHotelPaymentReceived,
+  isHotelOrderFailed,
   setConfirmedHotelOrder,
+  shouldPollHotelReservation,
   type HotelOrderStatusResponse,
 } from '@/features/hotel-booking/api/hotelPayment';
 import { getActiveBookingQuote } from '@/features/hotel-booking/api/hotelPriceCheck';
@@ -114,7 +114,7 @@ export function HotelConfirmingScreen() {
             return;
           }
 
-          if (isHotelOrderTerminal(next) || next.shouldPoll === false) {
+          if (isHotelOrderFailed(next) || !shouldPollHotelReservation(next)) {
             return;
           }
         } catch (err: unknown) {
@@ -166,10 +166,9 @@ export function HotelConfirmingScreen() {
   const reference =
     order?.bookingReference || pendingOrder?.bookingReference || order?.orderId || orderId || '';
   const confirmed = isHotelBookingConfirmed(order);
-  const paymentReceived = isHotelPaymentReceived(order);
   const confirmationNumber = hotelConfirmationNumber(order);
-  const failed =
-    order?.state === 'refunded' || order?.state === 'failed' || order?.state === 'canceled';
+  const failed = isHotelOrderFailed(order);
+  const reservationSubmitted = Boolean(order) || Boolean(orderId);
 
   const openTrips = () => {
     requestMainTab('trips');
@@ -182,8 +181,8 @@ export function HotelConfirmingScreen() {
         <HotelSearchStateCard
           variant="empty"
           title="Booking session missing"
-          subtitle="Please complete payment first."
-          buttonLabel="Go back"
+          subtitle="Please reserve the room first."
+          buttonLabel="Go Back"
           onChangeSearch={() => router.back()}
         />
       </View>
@@ -191,7 +190,7 @@ export function HotelConfirmingScreen() {
   }
 
   if (failed) {
-    const refunded = order?.state === 'refunded';
+    const refunded = order?.state === 'refunded' || order?.state === 'failed_refunding';
     return (
       <View style={[styles.root, { paddingHorizontal: inset }]}>
         <HotelSearchStateCard
@@ -199,7 +198,7 @@ export function HotelConfirmingScreen() {
           title={
             refunded ? 'This room is no longer available' : 'We could not confirm this booking'
           }
-          buttonLabel="Back to rooms"
+          buttonLabel="Back To Review"
           onRetry={() => router.replace('/hotel-review')}
         />
       </View>
@@ -236,10 +235,10 @@ export function HotelConfirmingScreen() {
         </View>
 
         <View style={styles.card}>
-          <StepRow label="Payment received" state={paymentReceived ? 'done' : 'active'} />
+          <StepRow label="Reservation submitted" state={reservationSubmitted ? 'done' : 'active'} />
           <StepRow
             label="Hotel confirming"
-            state={confirmed ? 'done' : paymentReceived ? 'active' : 'upcoming'}
+            state={confirmed ? 'done' : reservationSubmitted ? 'active' : 'upcoming'}
           />
           <StepRow label="Confirmation ready" state={confirmed ? 'done' : 'upcoming'} />
         </View>
@@ -255,7 +254,7 @@ export function HotelConfirmingScreen() {
               }}
               style={styles.retryPressable}
             >
-              <Text style={styles.retryLabel}>Check again</Text>
+              <Text style={styles.retryLabel}>Check Again</Text>
             </Pressable>
           </View>
         ) : null}

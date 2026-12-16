@@ -28,7 +28,7 @@ export function HotelSearchStateCard(props: HotelSearchStateCardProps) {
   const subtitle = !isError
     ? (props.subtitle ?? 'Try other dates or a different\ndestination')
     : null;
-  const buttonLabel = props.buttonLabel ?? (isError ? 'Retry' : 'Change search');
+  const buttonLabel = props.buttonLabel ?? (isError ? 'Retry' : 'Change Search');
 
   return (
     <View style={styles.card}>

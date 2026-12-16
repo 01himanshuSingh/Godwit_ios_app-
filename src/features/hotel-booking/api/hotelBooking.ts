@@ -14,9 +14,11 @@ export interface HotelHolderContact {
 }
 
 export interface HotelBookingGuest {
-  type: 'adult';
-  givenName: string;
-  surname: string;
+  travellerId: string;
+  type: 'adult' | 'child';
+  /** Display-only. Server copies canonical names from CRM for travellerId. */
+  givenName?: string;
+  surname?: string;
 }
 
 export interface HotelBookingRoom {

@@ -143,10 +143,11 @@ export function HotelConfirmedScreen() {
   const starCount = Math.min(5, Math.max(0, Math.round(selectedHotel?.starRating ?? 0)));
 
   const currency = orderQuote?.currency || order?.currency || quote?.currency || 'USD';
-  const totalPaid =
-    orderQuote?.payNow ??
+  const reservationTotal =
     orderQuote?.total ??
+    orderQuote?.payNow ??
     order?.total ??
+    quote?.priceBreakdown?.total ??
     quote?.priceBreakdown?.payNow ??
     quote?.total;
 
@@ -179,8 +180,8 @@ export function HotelConfirmedScreen() {
   const guestLines =
     guestDetails?.rooms.flatMap((room, roomIndex) =>
       room.guests.map((guest, guestIndex) => {
-        const name = `${guest.givenName} ${guest.surname}`.trim();
-        return `Room ${roomIndex + 1}: ${name || `Guest ${guestIndex + 1}`} · Adult`;
+        const name = `${guest.givenName ?? ''} ${guest.surname ?? ''}`.trim();
+        return `Room ${roomIndex + 1}: ${name || guest.travellerId || `Guest ${guestIndex + 1}`} · Adult`;
       }),
     ) ?? [];
 
@@ -317,7 +318,7 @@ export function HotelConfirmedScreen() {
           <View style={styles.linkRow}>
             {mapsUrl ? (
               <Pressable onPress={() => void Linking.openURL(mapsUrl)}>
-                <Text style={styles.linkText}>Open in maps</Text>
+                <Text style={styles.linkText}>Open In Maps</Text>
               </Pressable>
             ) : null}
           </View>
@@ -412,11 +413,14 @@ export function HotelConfirmedScreen() {
         ) : null}
 
         <View style={styles.card}>
-          <Text style={styles.sectionLabel}>PAID</Text>
+          <Text style={styles.sectionLabel}>RESERVATION TOTAL</Text>
           <View style={styles.paidRow}>
-            <Text style={styles.paidLabel}>Total paid</Text>
-            <Text style={styles.paidValue}>{formatMoney(totalPaid, currency)}</Text>
+            <Text style={styles.paidLabel}>Amount due later</Text>
+            <Text style={styles.paidValue}>{formatMoney(reservationTotal, currency)}</Text>
           </View>
+          <Text style={styles.settleLaterNote}>
+            Room is confirmed. Payment can be settled later by invoice, membership, or guarantee.
+          </Text>
         </View>
 
         <View style={styles.card}>
@@ -460,7 +464,7 @@ export function HotelConfirmedScreen() {
           }
         >
           <View style={styles.primaryButton}>
-            <Text style={styles.primaryButtonText}>Download voucher (PDF)</Text>
+            <Text style={styles.primaryButtonText}>Download Voucher (PDF)</Text>
           </View>
         </Pressable>
 
@@ -471,12 +475,12 @@ export function HotelConfirmedScreen() {
             style={styles.secondaryHalf}
           >
             <View style={styles.secondaryButton}>
-              <Text style={styles.secondaryButtonText}>Add to calendar</Text>
+              <Text style={styles.secondaryButtonText}>Add To Calendar</Text>
             </View>
           </Pressable>
           <Pressable accessibilityRole="button" onPress={openTrips} style={styles.secondaryHalf}>
             <View style={styles.secondaryButton}>
-              <Text style={styles.secondaryButtonText}>View in Trips</Text>
+              <Text style={styles.secondaryButtonText}>View In Trips</Text>
             </View>
           </Pressable>
         </View>
@@ -775,6 +779,13 @@ const styles = StyleSheet.create({
     fontSize: 30,
     lineHeight: 34,
     color: colors.forest,
+  },
+  settleLaterNote: {
+    marginTop: 10,
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.muted,
   },
   referenceBlock: {},
   referenceBlockSpaced: {

@@ -23,7 +23,7 @@ export function HomeQuickActions({ onBookHotel, onPayments }: HomeQuickActionsPr
     <View style={[styles.row, { paddingHorizontal: inset }]}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Book hotel"
+        accessibilityLabel="Book Hotel"
         onPress={onBookHotel}
         style={styles.pressable}
       >
@@ -32,7 +32,7 @@ export function HomeQuickActions({ onBookHotel, onPayments }: HomeQuickActionsPr
             <Feather name="plus" size={13} color={colors.sand} />
           </View>
           <Text style={styles.primaryLabel} numberOfLines={1}>
-            Book hotel
+            Book Hotel
           </Text>
         </View>
       </Pressable>

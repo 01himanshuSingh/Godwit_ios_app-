@@ -3,9 +3,8 @@ import { callFn } from '@/lib/firebase/functions';
 import type { HotelHolderContact } from './hotelBooking';
 
 export interface PrepareHotelCheckoutGuest {
+  travellerId: string;
   type: 'adult' | 'child';
-  givenName: string;
-  surname: string;
 }
 
 export interface PrepareHotelCheckoutParams {
@@ -104,29 +103,33 @@ export interface HotelOrderStatusResponse {
   message?: string | null;
 }
 
+/** Client payload for deployed hotel-payment callable `reserveHotelBooking`. */
+export type ReserveHotelBookingGuest = PrepareHotelCheckoutGuest;
+
+export interface ReserveHotelBookingParams {
+  rateToken: string;
+  hotelName?: string;
+  holderContact: HotelHolderContact;
+  rooms: {
+    guests: ReserveHotelBookingGuest[];
+  }[];
+  language?: string;
+}
+
+export type ReserveHotelBookingResponse = HotelOrderStatusResponse;
+
 export interface PendingHotelOrder {
   orderId: string;
   bookingReference?: string | null;
 }
 
 export function hotelConfirmationNumber(
-  order: HotelOrderStatusResponse | null | undefined,
+  order: Pick<HotelOrderStatusResponse, 'confirmation' | 'confirmationNumber'> | null | undefined,
 ): string | null {
   const nested = order?.confirmation?.confirmationNumber?.trim();
   if (nested) return nested;
   const topLevel = order?.confirmationNumber?.trim();
   return topLevel || null;
-}
-
-export function isHotelPaymentReceived(
-  order: HotelOrderStatusResponse | null | undefined,
-): boolean {
-  if (!order) return false;
-  const paymentStatus = (order.paymentStatus || '').trim().toUpperCase();
-  if (paymentStatus === 'FULLY_PAID' || paymentStatus === 'PAID' || paymentStatus === 'COMPLETED') {
-    return true;
-  }
-  return order.state === 'confirmed' || order.state === 'processing';
 }
 
 export function isHotelBookingConfirmed(
@@ -135,18 +138,33 @@ export function isHotelBookingConfirmed(
   if (!order) return false;
   const confirmationStatus = (order.confirmation?.status || '').trim().toLowerCase();
   if (order.state === 'confirmed' || confirmationStatus === 'confirmed') return true;
-  return Boolean(order.confirmation && hotelConfirmationNumber(order));
+  return Boolean(hotelConfirmationNumber(order));
 }
 
-export function isHotelOrderTerminal(order: HotelOrderStatusResponse): boolean {
+export function isHotelOrderFailed(order: HotelOrderStatusResponse | null | undefined): boolean {
+  if (!order) return false;
   return (
-    isHotelBookingConfirmed(order) ||
-    order.state === 'refunded' ||
     order.state === 'failed' ||
+    order.state === 'failed_refunding' ||
+    order.state === 'refunded' ||
     order.state === 'canceled'
   );
 }
 
+export function isHotelOrderTerminal(order: HotelOrderStatusResponse): boolean {
+  return isHotelBookingConfirmed(order) || isHotelOrderFailed(order);
+}
+
+/** Poll only while hotel is still confirming the reserve. */
+export function shouldPollHotelReservation(
+  order: HotelOrderStatusResponse | null | undefined,
+): boolean {
+  if (!order) return false;
+  if (isHotelOrderTerminal(order)) return false;
+  return order.state === 'booking' || order.shouldPoll === true;
+}
+
+/** @deprecated Pay path — kept for non-hotel modules; hotel flow uses reserveHotelBooking. */
 export async function prepareHotelCheckout(
   payload: PrepareHotelCheckoutParams,
 ): Promise<PrepareHotelCheckoutResponse> {
@@ -157,9 +175,22 @@ export async function prepareHotelCheckout(
   return data;
 }
 
+/** @deprecated Pay path — hotel Phase 1 does not open Flywire. */
 export async function createPaymentSession(orderId: string): Promise<FlywireSessionResponse> {
   const fn = callFn<{ orderId: string }, FlywireSessionResponse>('createPaymentSession');
   const { data } = await fn({ orderId });
+  return data;
+}
+
+/**
+ * Phase 1 hotel reserve (no Flywire).
+ * Calls existing Cloud Function `reserveHotelBooking` in hotel-payment.
+ */
+export async function reserveHotelBooking(
+  payload: ReserveHotelBookingParams,
+): Promise<ReserveHotelBookingResponse> {
+  const fn = callFn<ReserveHotelBookingParams, ReserveHotelBookingResponse>('reserveHotelBooking');
+  const { data } = await fn(payload);
   return data;
 }
 

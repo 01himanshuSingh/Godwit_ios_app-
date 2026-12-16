@@ -1,6 +1,6 @@
 import Feather from '@expo/vector-icons/Feather';
 import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -16,19 +16,27 @@ import {
 
 import {
   setGuestDetailsDraft,
-  type HotelBookingRoom,
+  type HotelBookingGuest,
 } from '@/features/hotel-booking/api/hotelBooking';
+import {
+  linkedTravellerDisplayName,
+  type LinkedTraveller,
+} from '@/features/hotel-booking/api/linkedTravellers';
 import { getActiveBookingQuote } from '@/features/hotel-booking/api/hotelPriceCheck';
+import { HotelSearchStateCard } from '@/features/hotel-booking/components/HotelSearchStateCard';
+import { useLinkedTravellers } from '@/features/hotel-booking/hooks/useLinkedTravellers';
 import { homeContentInset } from '@/features/home/layout/homeContentInset';
+import { requestMainTab } from '@/features/home/tabBar/mainTabSelection';
+import { ScreenBootLoader } from '@/ui/loading';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
-type GuestFormEntry = {
-  givenName: string;
-  surname: string;
-};
-
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+type GuestSlot = {
+  roomIndex: number;
+  guestIndex: number;
+};
 
 function formatCountdown(totalSeconds: number): string {
   const safe = Math.max(0, totalSeconds);
@@ -40,13 +48,15 @@ function formatCountdown(totalSeconds: number): string {
 export function HotelGuestsScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
-  const inset = useMemo(() => homeContentInset(width), [width]);
+  const inset = homeContentInset(width);
 
   const quote = getActiveBookingQuote();
-  const occupancies = useMemo(
-    () => (quote?.occupancies?.length ? quote.occupancies : [{ adults: 2 }]),
-    [quote?.occupancies],
-  );
+  const occupancies = quote?.occupancies?.length ? quote.occupancies : [{ adults: 1 }];
+  const requiredAdults = occupancies.reduce((sum, occ) => sum + Math.max(1, occ.adults), 0);
+
+  const travellersQuery = useLinkedTravellers();
+  const travellers = travellersQuery.travellers;
+  const adultTravellers = travellers.filter((t) => t.type !== 'child');
 
   const [secondsLeft, setSecondsLeft] = useState<number>(() => {
     if (quote?.expiresAt) {
@@ -70,46 +80,29 @@ export function HotelGuestsScreen() {
   const [email, setEmail] = useState('');
   const [countryCode, setCountryCode] = useState('+1');
   const [phoneNumber, setPhoneNumber] = useState('');
-  const [roomsGuests, setRoomsGuests] = useState<GuestFormEntry[][]>(() =>
-    occupancies.map((occ) =>
-      Array.from({ length: Math.max(1, occ.adults) }, () => ({
-        givenName: '',
-        surname: '',
-      })),
-    ),
+  const [selectedBySlot, setSelectedBySlot] = useState<(string | null)[][]>(() =>
+    occupancies.map((occ) => Array.from({ length: Math.max(1, occ.adults) }, () => null)),
   );
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [submitted, setSubmitted] = useState(false);
   const [termsModalVisible, setTermsModalVisible] = useState(false);
+  const [pickerSlot, setPickerSlot] = useState<GuestSlot | null>(null);
 
   const markTouched = (key: string) => {
     setTouched((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
   };
 
-  const updateGuestField = (
-    roomIdx: number,
-    guestIdx: number,
-    field: 'givenName' | 'surname',
-    value: string,
-  ) => {
-    setRoomsGuests((prev) =>
-      prev.map((room, rIdx) =>
-        rIdx === roomIdx
-          ? room.map((guest, gIdx) => (gIdx === guestIdx ? { ...guest, [field]: value } : guest))
-          : room,
-      ),
-    );
-  };
+  const selectedIds = selectedBySlot.flat().filter((id): id is string => Boolean(id));
 
-  const emailError = useMemo(() => {
+  const emailError = (() => {
     const trimmed = email.trim();
     if (!trimmed) return 'Email is required';
     if (!EMAIL_REGEX.test(trimmed)) return 'Enter a valid email address';
     return null;
-  }, [email]);
+  })();
 
-  const phoneError = useMemo(() => {
+  const phoneError = (() => {
     const cleanCode = countryCode.replace(/\D/g, '');
     const cleanNum = phoneNumber.replace(/\D/g, '');
     if (cleanCode.length < 1 || cleanCode.length > 4) {
@@ -117,28 +110,65 @@ export function HotelGuestsScreen() {
     }
     if (cleanNum.length < 7) return 'Enter a valid phone number';
     return null;
-  }, [countryCode, phoneNumber]);
+  })();
 
-  const allGuestsValid = useMemo(
-    () =>
-      roomsGuests.every((room) =>
-        room.every((g) => g.givenName.trim().length > 0 && g.surname.trim().length > 0),
+  const allSlotsFilled = selectedBySlot.every((room) => room.every(Boolean));
+  const occupancyMatches =
+    selectedBySlot.length === occupancies.length &&
+    selectedBySlot.every((room, idx) => room.length === Math.max(1, occupancies[idx]?.adults ?? 1));
+
+  const isFormValid =
+    !emailError && !phoneError && allSlotsFilled && occupancyMatches && acceptedTerms;
+
+  const findTraveller = (travellerId: string | null): LinkedTraveller | null => {
+    if (!travellerId) return null;
+    return travellers.find((t) => t.travellerId === travellerId) ?? null;
+  };
+
+  const availableForSlot = (slot: GuestSlot): LinkedTraveller[] => {
+    const currentId = selectedBySlot[slot.roomIndex]?.[slot.guestIndex] ?? null;
+    return adultTravellers.filter(
+      (traveller) =>
+        traveller.travellerId === currentId || !selectedIds.includes(traveller.travellerId),
+    );
+  };
+
+  const assignTraveller = (slot: GuestSlot, travellerId: string) => {
+    setSelectedBySlot((prev) =>
+      prev.map((room, roomIdx) =>
+        roomIdx === slot.roomIndex
+          ? room.map((id, guestIdx) => (guestIdx === slot.guestIndex ? travellerId : id))
+          : room,
       ),
-    [roomsGuests],
-  );
+    );
+    setPickerSlot(null);
+  };
 
-  const isFormValid = !emailError && !phoneError && allGuestsValid && acceptedTerms;
+  const clearTraveller = (slot: GuestSlot) => {
+    setSelectedBySlot((prev) =>
+      prev.map((room, roomIdx) =>
+        roomIdx === slot.roomIndex
+          ? room.map((id, guestIdx) => (guestIdx === slot.guestIndex ? null : id))
+          : room,
+      ),
+    );
+  };
 
-  const handleContinueToPayment = () => {
+  const handleContinueToReserve = () => {
     setSubmitted(true);
     if (!isFormValid) return;
 
-    const formattedRooms: HotelBookingRoom[] = roomsGuests.map((room) => ({
-      guests: room.map((g) => ({
-        type: 'adult',
-        givenName: g.givenName.trim().toUpperCase(),
-        surname: g.surname.trim().toUpperCase(),
-      })),
+    const rooms = selectedBySlot.map((room) => ({
+      guests: room.map((travellerId) => {
+        const traveller = findTraveller(travellerId);
+        const guest: HotelBookingGuest = {
+          travellerId: travellerId as string,
+          type: 'adult',
+          givenName: traveller?.givenName,
+          surname: traveller?.surname,
+        };
+        return guest;
+      }),
     }));
 
     setGuestDetailsDraft({
@@ -149,15 +179,66 @@ export function HotelGuestsScreen() {
           number: phoneNumber.replace(/\D/g, ''),
         },
       },
-      rooms: formattedRooms,
+      rooms,
       acceptedTerms: true,
     });
 
-    router.push('/hotel-payment');
+    router.push('/hotel-reserve');
+  };
+
+  const openTravellersProfile = () => {
+    requestMainTab('profile');
+    router.replace('/');
   };
 
   const showEmailError = (submitted || touched.email) && Boolean(emailError);
   const showPhoneError = (submitted || touched.phone) && Boolean(phoneError);
+
+  if (travellersQuery.isLoading) {
+    return <ScreenBootLoader accessibilityLabel="Loading linked travellers" />;
+  }
+
+  if (travellersQuery.isError) {
+    return (
+      <View style={[styles.root, { paddingHorizontal: inset, paddingTop: 24 }]}>
+        <HotelSearchStateCard
+          variant="error"
+          title="We could not load travellers"
+          buttonLabel="Retry"
+          onRetry={() => void travellersQuery.refetch()}
+          isRetrying={travellersQuery.isFetching}
+        />
+      </View>
+    );
+  }
+
+  if (adultTravellers.length < requiredAdults) {
+    return (
+      <View style={[styles.root, { paddingHorizontal: inset, paddingTop: 24 }]}>
+        <HotelSearchStateCard
+          variant="empty"
+          title="Not enough linked travellers"
+          subtitle={`This stay needs ${requiredAdults} adult${requiredAdults === 1 ? '' : 's'}, but only ${adultTravellers.length} linked traveller${adultTravellers.length === 1 ? ' is' : 's are'} available.`}
+          buttonLabel="Add Travellers"
+          onChangeSearch={openTravellersProfile}
+        />
+      </View>
+    );
+  }
+
+  if (!quote) {
+    return (
+      <View style={[styles.root, { paddingHorizontal: inset, paddingTop: 24 }]}>
+        <HotelSearchStateCard
+          variant="empty"
+          title="Booking session missing"
+          subtitle="Please review your room price first."
+          buttonLabel="Go Back"
+          onChangeSearch={() => router.back()}
+        />
+      </View>
+    );
+  }
 
   return (
     <KeyboardAvoidingView
@@ -172,7 +253,7 @@ export function HotelGuestsScreen() {
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Go back"
+          accessibilityLabel="Go Back"
           onPress={() => router.back()}
           style={styles.backPressable}
         >
@@ -182,7 +263,6 @@ export function HotelGuestsScreen() {
           </View>
         </Pressable>
 
-        {/* 3-Step Progress Bar */}
         <View style={styles.stepperRow}>
           <View style={styles.stepItem}>
             <View style={styles.stepBar} />
@@ -194,28 +274,24 @@ export function HotelGuestsScreen() {
           </View>
           <View style={styles.stepItem}>
             <View style={styles.stepBar} />
-            <Text style={styles.stepText}>Pay</Text>
+            <Text style={styles.stepText}>Reserve</Text>
           </View>
         </View>
 
-        {/* Countdown Pill */}
-        {quote ? (
-          <View style={[styles.timerPill, secondsLeft === 0 && styles.timerPillExpired]}>
-            <Feather name="clock" size={13} color={secondsLeft === 0 ? '#FFFFFF' : colors.forest} />
-            <Text style={[styles.timerText, secondsLeft === 0 && styles.timerTextExpired]}>
-              {secondsLeft === 0
-                ? 'Price expired'
-                : `Price held for ${formatCountdown(secondsLeft)}`}
-            </Text>
-          </View>
-        ) : null}
+        <View style={[styles.timerPill, secondsLeft === 0 && styles.timerPillExpired]}>
+          <Feather name="clock" size={13} color={secondsLeft === 0 ? '#FFFFFF' : colors.forest} />
+          <Text style={[styles.timerText, secondsLeft === 0 && styles.timerTextExpired]}>
+            {secondsLeft === 0 ? 'Price expired' : `Price held for ${formatCountdown(secondsLeft)}`}
+          </Text>
+        </View>
 
         <View style={styles.headerBlock}>
           <Text style={styles.title}>Who&apos;s staying?</Text>
-          <Text style={styles.subtitle}>Names must match the guest&apos;s ID.</Text>
+          <Text style={styles.subtitle}>
+            Select linked travellers only. Names come from your CRM profiles.
+          </Text>
         </View>
 
-        {/* Contact Section */}
         <Text style={styles.sectionHeading}>CONTACT</Text>
         <View style={styles.card}>
           <View style={styles.fieldBlock}>
@@ -271,78 +347,69 @@ export function HotelGuestsScreen() {
           </View>
         </View>
 
-        {/* Rooms & Adults Sections */}
-        {roomsGuests.map((room, roomIdx) => (
+        {selectedBySlot.map((room, roomIdx) => (
           <View key={`room-section-${roomIdx}`} style={styles.roomGroup}>
             <Text style={styles.sectionHeading}>
               ROOM {roomIdx + 1} · {room.length} {room.length === 1 ? 'ADULT' : 'ADULTS'}
             </Text>
-
             <View style={styles.card}>
-              {room.map((guest, guestIdx) => {
-                const firstKey = `r${roomIdx}_g${guestIdx}_first`;
-                const lastKey = `r${roomIdx}_g${guestIdx}_last`;
-                const firstError =
-                  (submitted || touched[firstKey]) && guest.givenName.trim().length === 0;
-                const lastError =
-                  (submitted || touched[lastKey]) && guest.surname.trim().length === 0;
-
+              {room.map((travellerId, guestIdx) => {
+                const slot = { roomIndex: roomIdx, guestIndex: guestIdx };
+                const traveller = findTraveller(travellerId);
+                const missing =
+                  (submitted || touched[`slot_${roomIdx}_${guestIdx}`]) && !travellerId;
                 return (
                   <View
                     key={`guest-${roomIdx}-${guestIdx}`}
                     style={[styles.guestBlock, guestIdx > 0 && styles.guestBlockSpaced]}
                   >
                     <Text style={styles.adultTitle}>Adult {guestIdx + 1}</Text>
-
-                    <View style={styles.fieldBlock}>
-                      <Text style={styles.fieldLabel}>FIRST NAME</Text>
-                      <TextInput
-                        value={guest.givenName}
-                        onChangeText={(val) =>
-                          updateGuestField(roomIdx, guestIdx, 'givenName', val)
-                        }
-                        onBlur={() => markTouched(firstKey)}
-                        placeholder="Enter first name"
-                        placeholderTextColor={colors.muted}
-                        autoCapitalize="words"
-                        style={[styles.input, firstError && styles.inputError]}
-                      />
-                      {firstError ? (
-                        <View style={styles.errorRow}>
-                          <Feather name="alert-circle" size={13} color="#B42318" />
-                          <Text style={styles.errorText}>First name is required</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Select traveller for room ${roomIdx + 1} adult ${guestIdx + 1}`}
+                      onPress={() => {
+                        markTouched(`slot_${roomIdx}_${guestIdx}`);
+                        setPickerSlot(slot);
+                      }}
+                    >
+                      <View style={[styles.pickerButton, missing && styles.inputError]}>
+                        <View style={styles.pickerTextCol}>
+                          <Text style={styles.pickerLabel}>
+                            {traveller ? linkedTravellerDisplayName(traveller) : 'Select Traveller'}
+                          </Text>
+                          <Text style={styles.pickerHint}>
+                            {traveller ? 'Linked traveller' : 'Choose from your client list'}
+                          </Text>
                         </View>
-                      ) : null}
-                    </View>
-
-                    <View style={styles.fieldBlock}>
-                      <Text style={styles.fieldLabel}>LAST NAME</Text>
-                      <TextInput
-                        value={guest.surname}
-                        onChangeText={(val) => updateGuestField(roomIdx, guestIdx, 'surname', val)}
-                        onBlur={() => markTouched(lastKey)}
-                        placeholder="Enter last name"
-                        placeholderTextColor={colors.muted}
-                        autoCapitalize="words"
-                        style={[styles.input, lastError && styles.inputError]}
-                      />
-                      {lastError ? (
-                        <View style={styles.errorRow}>
-                          <Feather name="alert-circle" size={13} color="#B42318" />
-                          <Text style={styles.errorText}>Last name is required</Text>
-                        </View>
-                      ) : null}
-                    </View>
+                        <Feather name="chevron-down" size={16} color={colors.muted} />
+                      </View>
+                    </Pressable>
+                    {traveller ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Clear Traveller"
+                        onPress={() => clearTraveller(slot)}
+                        style={styles.clearLink}
+                      >
+                        <Text style={styles.clearLinkText}>Clear</Text>
+                      </Pressable>
+                    ) : null}
+                    {missing ? (
+                      <View style={styles.errorRow}>
+                        <Feather name="alert-circle" size={13} color="#B42318" />
+                        <Text style={styles.errorText}>Select a linked traveller</Text>
+                      </View>
+                    ) : null}
                   </View>
                 );
               })}
-
-              <Text style={styles.adultsOnlyNote}>Adults only for now.</Text>
+              <Text style={styles.adultsOnlyNote}>
+                Only linked travellers can be booked. Free-text names are not allowed.
+              </Text>
             </View>
           </View>
         ))}
 
-        {/* Terms Checkbox */}
         <Pressable
           accessibilityRole="checkbox"
           accessibilityState={{ checked: acceptedTerms }}
@@ -362,20 +429,73 @@ export function HotelGuestsScreen() {
         </Pressable>
       </ScrollView>
 
-      {/* Sticky Bottom CTA */}
       <View style={[styles.bottomBar, { paddingHorizontal: inset }]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Continue to payment"
-          onPress={handleContinueToPayment}
+          accessibilityLabel="Continue To Reserve"
+          onPress={handleContinueToReserve}
         >
           <View style={[styles.ctaButton, !isFormValid && styles.ctaButtonDisabled]}>
-            <Text style={styles.ctaButtonText}>Continue to payment</Text>
+            <Text style={styles.ctaButtonText}>Continue To Reserve</Text>
           </View>
         </Pressable>
       </View>
 
-      {/* Terms Modal */}
+      <Modal
+        visible={pickerSlot !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPickerSlot(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Select Traveller</Text>
+              <Pressable onPress={() => setPickerSlot(null)}>
+                <Feather name="x" size={20} color={colors.forest} />
+              </Pressable>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              {pickerSlot
+                ? availableForSlot(pickerSlot).map((traveller) => {
+                    const selected =
+                      selectedBySlot[pickerSlot.roomIndex]?.[pickerSlot.guestIndex] ===
+                      traveller.travellerId;
+                    return (
+                      <Pressable
+                        key={traveller.travellerId}
+                        onPress={() => assignTraveller(pickerSlot, traveller.travellerId)}
+                      >
+                        <View
+                          style={[styles.travellerRow, selected && styles.travellerRowSelected]}
+                        >
+                          <View style={styles.travellerIcon}>
+                            <Feather name="user" size={14} color={colors.forest} />
+                          </View>
+                          <View style={styles.travellerTextCol}>
+                            <Text style={styles.travellerName}>
+                              {linkedTravellerDisplayName(traveller)}
+                            </Text>
+                            <Text style={styles.travellerMeta}>Adult · Linked traveller</Text>
+                          </View>
+                          {selected ? (
+                            <Feather name="check" size={16} color={colors.forest} />
+                          ) : null}
+                        </View>
+                      </Pressable>
+                    );
+                  })
+                : null}
+              {pickerSlot && availableForSlot(pickerSlot).length === 0 ? (
+                <Text style={styles.emptyPicker}>
+                  No more travellers available. Clear another slot or add travellers.
+                </Text>
+              ) : null}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
       <Modal
         visible={termsModalVisible}
         transparent
@@ -391,8 +511,8 @@ export function HotelGuestsScreen() {
               </Pressable>
             </View>
             <Text style={styles.modalBody}>
-              {quote?.cancellationPolicy?.description ||
-                'Guest names must match government-issued photo ID at check-in. Cancellation and modification rules apply as shown on the rate summary.'}
+              {quote.cancellationPolicy?.description ||
+                'Selected travellers must match government-issued photo ID at check-in. Cancellation and modification rules apply as shown on the rate summary.'}
             </Text>
           </View>
         </View>
@@ -428,21 +548,20 @@ const styles = StyleSheet.create({
   },
   backLabel: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 13,
+    fontSize: 14,
     color: colors.forest,
   },
   stepperRow: {
     flexDirection: 'row',
     gap: 8,
-    marginBottom: 2,
   },
   stepItem: {
     flex: 1,
     gap: 6,
   },
   stepBar: {
-    height: 2,
-    borderRadius: 1,
+    height: 3,
+    borderRadius: 999,
     backgroundColor: colors.border,
   },
   stepBarActive: {
@@ -454,7 +573,6 @@ const styles = StyleSheet.create({
     color: colors.muted,
   },
   stepTextActive: {
-    fontFamily: fontFamily.manrope.semibold,
     color: colors.forest,
   },
   timerPill: {
@@ -462,13 +580,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#EAE3D5',
+    backgroundColor: colors.sand,
     borderRadius: 999,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 6,
   },
   timerPillExpired: {
-    backgroundColor: '#B42318',
+    backgroundColor: '#8B2635',
   },
   timerText: {
     fontFamily: fontFamily.manrope.semibold,
@@ -480,42 +598,87 @@ const styles = StyleSheet.create({
   },
   headerBlock: {
     gap: 4,
-    marginTop: 2,
   },
   title: {
-    fontFamily: fontFamily.cormorant.regular,
-    fontSize: 32,
-    lineHeight: 36,
+    fontFamily: fontFamily.cormorant.medium,
+    fontSize: 30,
+    lineHeight: 34,
     color: colors.forest,
   },
   subtitle: {
     fontFamily: fontFamily.manrope.regular,
-    fontSize: 14,
+    fontSize: 13,
+    lineHeight: 18,
     color: colors.muted,
   },
   sectionHeading: {
-    marginTop: 6,
+    marginTop: 4,
     fontFamily: fontFamily.manrope.semibold,
     fontSize: 11,
     letterSpacing: 0.8,
-    color: colors.muted,
-  },
-  roomGroup: {
-    gap: 10,
+    color: colors.fieldLabel,
   },
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.card,
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
-    padding: 16,
-    gap: 14,
-  },
-  guestBlock: {
+    paddingHorizontal: 14,
+    paddingVertical: 14,
     gap: 12,
   },
+  fieldBlock: {
+    gap: 6,
+  },
+  fieldLabel: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 11,
+    letterSpacing: 0.7,
+    color: colors.fieldLabel,
+  },
+  input: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 15,
+    color: colors.forest,
+    backgroundColor: '#FFFFFF',
+  },
+  inputError: {
+    borderColor: '#E5A3A0',
+  },
+  phoneRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  countryCodeInput: {
+    width: 78,
+  },
+  phoneNumberInput: {
+    flex: 1,
+  },
+  errorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  errorText: {
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 12,
+    color: '#B42318',
+  },
+  roomGroup: {
+    gap: 8,
+  },
+  guestBlock: {
+    gap: 8,
+  },
   guestBlockSpaced: {
-    paddingTop: 14,
+    marginTop: 8,
+    paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
   },
@@ -524,72 +687,61 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.forest,
   },
-  fieldBlock: {
-    gap: 6,
-  },
-  fieldLabel: {
-    fontFamily: fontFamily.manrope.semibold,
-    fontSize: 10,
-    letterSpacing: 0.8,
-    color: colors.muted,
-  },
-  input: {
-    backgroundColor: '#FFFFFF',
+  pickerButton: {
+    minHeight: 56,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: 10,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
     paddingHorizontal: 12,
-    minHeight: 46,
-    fontFamily: fontFamily.manrope.regular,
-    fontSize: 14,
-    color: colors.forest,
-  },
-  inputError: {
-    borderColor: '#B42318',
-    borderWidth: 1.5,
-  },
-  phoneRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  countryCodeInput: {
-    width: 78,
-    textAlign: 'center',
-  },
-  phoneNumberInput: {
-    flex: 1,
-  },
-  errorRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 10,
   },
-  errorText: {
+  pickerTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  pickerLabel: {
     fontFamily: fontFamily.manrope.medium,
+    fontSize: 15,
+    color: colors.forest,
+  },
+  pickerHint: {
+    fontFamily: fontFamily.manrope.regular,
     fontSize: 12,
-    color: '#B42318',
+    color: colors.muted,
+  },
+  clearLink: {
+    alignSelf: 'flex-start',
+  },
+  clearLinkText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 12,
+    color: colors.muted,
+    textDecorationLine: 'underline',
   },
   adultsOnlyNote: {
     fontFamily: fontFamily.manrope.regular,
     fontSize: 12,
     color: colors.muted,
-    marginTop: 2,
   },
   termsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 10,
-    paddingVertical: 6,
+    paddingVertical: 4,
   },
   checkbox: {
-    width: 20,
-    height: 20,
-    borderRadius: 5,
-    borderWidth: 1.2,
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    marginTop: 1,
   },
   checkboxChecked: {
     backgroundColor: colors.forest,
@@ -599,6 +751,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontFamily: fontFamily.manrope.regular,
     fontSize: 13,
+    lineHeight: 19,
     color: colors.forest,
   },
   termsLink: {
@@ -606,25 +759,26 @@ const styles = StyleSheet.create({
     textDecorationLine: 'underline',
   },
   bottomBar: {
-    backgroundColor: '#FFFFFF',
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
-    paddingVertical: 14,
+    backgroundColor: colors.background,
+    paddingTop: 12,
+    paddingBottom: 18,
   },
   ctaButton: {
     backgroundColor: colors.forest,
-    borderRadius: 10,
-    minHeight: 50,
+    borderRadius: 14,
+    minHeight: 52,
     alignItems: 'center',
     justifyContent: 'center',
   },
   ctaButtonDisabled: {
-    backgroundColor: '#A9B0A6',
+    opacity: 0.45,
   },
   ctaButtonText: {
     fontFamily: fontFamily.manrope.semibold,
     fontSize: 15,
-    color: '#FFFFFF',
+    color: colors.sand,
   },
   modalBackdrop: {
     flex: 1,
@@ -635,9 +789,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
-    paddingHorizontal: 20,
-    paddingTop: 18,
+    paddingHorizontal: 18,
+    paddingTop: 16,
     paddingBottom: 28,
+    maxHeight: '72%',
   },
   modalHeader: {
     flexDirection: 'row',
@@ -655,5 +810,48 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 21,
     color: colors.muted,
+  },
+  travellerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  travellerRowSelected: {
+    backgroundColor: '#F4F0E7',
+    marginHorizontal: -8,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+  },
+  travellerIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.sand,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  travellerTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  travellerName: {
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 15,
+    color: colors.forest,
+  },
+  travellerMeta: {
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 12,
+    color: colors.muted,
+  },
+  emptyPicker: {
+    paddingVertical: 18,
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 13,
+    color: colors.muted,
+    textAlign: 'center',
   },
 });

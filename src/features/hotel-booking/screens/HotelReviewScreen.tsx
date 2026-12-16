@@ -163,7 +163,7 @@ export function HotelReviewScreen() {
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Go back"
+          accessibilityLabel="Go Back"
           onPress={() => router.back()}
           style={styles.backPressable}
         >
@@ -185,7 +185,7 @@ export function HotelReviewScreen() {
           </View>
           <View style={styles.stepItem}>
             <View style={styles.stepBar} />
-            <Text style={styles.stepText}>Pay</Text>
+            <Text style={styles.stepText}>Reserve</Text>
           </View>
         </View>
 
@@ -194,7 +194,7 @@ export function HotelReviewScreen() {
             variant="empty"
             title="No room selected"
             subtitle="Choose a room first to review your stay."
-            buttonLabel="Choose a room"
+            buttonLabel="Choose A Room"
             onChangeSearch={() => router.back()}
           />
         ) : tokenExpired ? (
@@ -202,7 +202,7 @@ export function HotelReviewScreen() {
             variant="empty"
             title="This rate has expired"
             subtitle="Please return to rooms and select a rate again."
-            buttonLabel="Choose a room"
+            buttonLabel="Choose A Room"
             onChangeSearch={() => router.back()}
           />
         ) : rateUnavailable ? (
@@ -210,7 +210,7 @@ export function HotelReviewScreen() {
             variant="empty"
             title="This rate is no longer available"
             subtitle="Please choose another room or rate to continue."
-            buttonLabel="Choose another room"
+            buttonLabel="Choose Another Room"
             onChangeSearch={() => router.back()}
           />
         ) : errorInfo && !quote ? (
@@ -377,7 +377,7 @@ export function HotelReviewScreen() {
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={isExpired ? 'Refresh price' : 'Continue to guest details'}
+            accessibilityLabel={isExpired ? 'Refresh Price' : 'Continue To Guest Details'}
             disabled={isRefreshing}
             onPress={isExpired ? refreshNow : handleContinueToGuests}
           >
@@ -386,7 +386,7 @@ export function HotelReviewScreen() {
                 <ActivityIndicator size="small" color={colors.sand} />
               ) : (
                 <Text style={styles.ctaButtonText}>
-                  {isExpired ? 'Refresh price' : 'Continue to guest details'}
+                  {isExpired ? 'Refresh Price' : 'Continue To Guest Details'}
                 </Text>
               )}
             </View>

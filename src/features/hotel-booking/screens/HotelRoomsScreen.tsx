@@ -181,7 +181,7 @@ export function HotelRoomsScreen() {
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Go back"
+          accessibilityLabel="Go Back"
           onPress={() => router.back()}
           style={styles.backPressable}
         >
@@ -206,7 +206,7 @@ export function HotelRoomsScreen() {
             variant="empty"
             title="Search details missing"
             subtitle="Choose your destination and dates\nto view available rooms"
-            buttonLabel="Change search"
+            buttonLabel="Change Search"
             onChangeSearch={handleChangeSearch}
           />
         ) : availabilityQuery.isError ? (
@@ -221,7 +221,7 @@ export function HotelRoomsScreen() {
             variant="empty"
             title="No rooms for these dates"
             subtitle={'Try other dates or a different\nhotel'}
-            buttonLabel="Change search"
+            buttonLabel="Change Search"
             onChangeSearch={handleChangeSearch}
           />
         ) : (
@@ -305,7 +305,7 @@ export function HotelRoomsScreen() {
                                   setPriceDetailsRate({ roomName: room.roomName, rate })
                                 }
                               >
-                                <Text style={styles.priceDetailsLink}>Price details</Text>
+                                <Text style={styles.priceDetailsLink}>Price Details</Text>
                               </Pressable>
                             ) : null}
                           </View>
@@ -341,7 +341,7 @@ export function HotelRoomsScreen() {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Price details</Text>
+              <Text style={styles.modalTitle}>Price Details</Text>
               <Pressable onPress={() => setPriceDetailsRate(null)}>
                 <Feather name="x" size={20} color={colors.forest} />
               </Pressable>

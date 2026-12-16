@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -22,7 +23,9 @@ import {
   setLastHotelSearchSession,
   type HotelSearchParams,
 } from '@/features/hotel-booking/api/hotelSearch';
+import { useLinkedTravellers } from '@/features/hotel-booking/hooks/useLinkedTravellers';
 import { homeContentInset } from '@/features/home/layout/homeContentInset';
+import { requestMainTab } from '@/features/home/tabBar/mainTabSelection';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -51,49 +54,107 @@ export function BookHotelScreen() {
   const isCompact = width < 360;
 
   const [destination, setDestination] = useState('Miami, Florida');
-  const [destinationModalVisible, setDestinationModalVisible] = useState(false);
-  const [destinationQuery, setDestinationQuery] = useState('');
+  const [destinationFocused, setDestinationFocused] = useState(false);
 
   const [checkIn, setCheckIn] = useState<Date>(() => addDays(new Date(), 30));
   const [checkOut, setCheckOut] = useState<Date>(() => addDays(new Date(), 32));
   const [activeDateField, setActiveDateField] = useState<ActiveDateField>(null);
 
   const [rooms, setRooms] = useState(1);
-  const [adultsByRoom, setAdultsByRoom] = useState<number[]>([2]);
+  const [adultsByRoom, setAdultsByRoom] = useState<number[]>([1]);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+
+  const travellersQuery = useLinkedTravellers();
+  const linkedTravellers = travellersQuery.travellers;
+  const linkedAdultCount = linkedTravellers.filter((t) => t.type !== 'child').length;
+  const maxGuests = Math.max(0, linkedAdultCount || linkedTravellers.length);
+  const travellersLoading = travellersQuery.isLoading;
+  const travellersError = travellersQuery.errorMessage;
 
   const nights = useMemo(() => {
     const diff = differenceInCalendarDays(checkOut, checkIn);
     return Math.max(1, diff);
   }, [checkIn, checkOut]);
 
-  const filteredDestinations = useMemo(() => {
-    const q = destinationQuery.trim().toLowerCase();
-    if (!q) return [...POPULAR_DESTINATIONS];
-    return POPULAR_DESTINATIONS.filter((item) => item.toLowerCase().includes(q));
-  }, [destinationQuery]);
-
-  const handleRoomsChange = useCallback((delta: number) => {
-    setRooms((prev) => {
-      const next = Math.min(MAX_ROOMS, Math.max(MIN_ROOMS, prev + delta));
-      setAdultsByRoom((current) => {
-        if (next > current.length) {
-          return [...current, ...Array.from({ length: next - current.length }, () => 2)];
+  const maxRooms = Math.max(MIN_ROOMS, Math.min(MAX_ROOMS, Math.max(1, maxGuests || 1)));
+  const safeAdultsByRoom = (() => {
+    if (maxGuests < 1) return [1];
+    const roomCount = Math.min(Math.max(MIN_ROOMS, rooms), maxRooms);
+    let next = adultsByRoom.slice(0, roomCount);
+    while (next.length < roomCount) next = [...next, 1];
+    next = next.map((count) => Math.min(MAX_ADULTS, Math.max(MIN_ADULTS, count)));
+    let sum = next.reduce((acc, n) => acc + n, 0);
+    while (sum > maxGuests && next.some((n) => n > MIN_ADULTS)) {
+      for (let i = next.length - 1; i >= 0 && sum > maxGuests; i -= 1) {
+        if (next[i] > MIN_ADULTS) {
+          next = next.map((n, idx) => (idx === i ? n - 1 : n));
+          sum -= 1;
         }
-        return current.slice(0, next);
-      });
-      return next;
-    });
-  }, []);
+      }
+    }
+    return next;
+  })();
+  const safeRooms = safeAdultsByRoom.length;
+  const totalAdults = safeAdultsByRoom.reduce((sum, count) => sum + count, 0);
 
-  const handleAdultsChange = useCallback((roomIndex: number, delta: number) => {
-    setAdultsByRoom((prev) =>
-      prev.map((count, idx) =>
-        idx === roomIndex ? Math.min(MAX_ADULTS, Math.max(MIN_ADULTS, count + delta)) : count,
-      ),
-    );
-  }, []);
+  const destinationQuery = destination.trim().toLowerCase();
+  const filteredDestinations = POPULAR_DESTINATIONS.filter((item) =>
+    destinationQuery ? item.toLowerCase().includes(destinationQuery) : true,
+  );
+  const showDestinationSuggestions = destinationFocused;
+  const exactDestinationMatch = POPULAR_DESTINATIONS.some(
+    (item) => item.toLowerCase() === destinationQuery,
+  );
+
+  const handleRoomsChange = useCallback(
+    (delta: number) => {
+      const next = Math.min(maxRooms, Math.max(MIN_ROOMS, safeRooms + delta));
+      setRooms(next);
+      setAdultsByRoom((current) => {
+        let nextAdults =
+          next > current.length
+            ? [...current.slice(0, next), ...Array.from({ length: next - current.length }, () => 1)]
+            : current.slice(0, next);
+        if (next > safeAdultsByRoom.length) {
+          nextAdults = [
+            ...safeAdultsByRoom,
+            ...Array.from({ length: next - safeAdultsByRoom.length }, () => 1),
+          ];
+        } else {
+          nextAdults = safeAdultsByRoom.slice(0, next);
+        }
+        let sum = nextAdults.reduce((acc, n) => acc + n, 0);
+        while (sum > maxGuests && nextAdults.some((n) => n > MIN_ADULTS)) {
+          for (let i = nextAdults.length - 1; i >= 0 && sum > maxGuests; i -= 1) {
+            if (nextAdults[i] > MIN_ADULTS) {
+              nextAdults = nextAdults.map((n, idx) => (idx === i ? n - 1 : n));
+              sum -= 1;
+            }
+          }
+        }
+        return nextAdults;
+      });
+    },
+    [maxGuests, maxRooms, safeAdultsByRoom, safeRooms],
+  );
+
+  const handleAdultsChange = useCallback(
+    (roomIndex: number, delta: number) => {
+      const currentTotal = safeAdultsByRoom.reduce((sum, count) => sum + count, 0);
+      const current = safeAdultsByRoom[roomIndex] ?? MIN_ADULTS;
+      let nextValue = Math.min(MAX_ADULTS, Math.max(MIN_ADULTS, current + delta));
+      if (delta > 0 && currentTotal >= maxGuests) return;
+      if (delta > 0 && currentTotal - current + nextValue > maxGuests) {
+        nextValue = current + Math.max(0, maxGuests - currentTotal);
+      }
+      if (nextValue === current) return;
+      const next = safeAdultsByRoom.map((count, idx) => (idx === roomIndex ? nextValue : count));
+      setRooms(next.length);
+      setAdultsByRoom(next);
+    },
+    [maxGuests, safeAdultsByRoom],
+  );
 
   const handleDateChange = useCallback(
     (event: DateTimePickerEvent, selectedDate?: Date) => {
@@ -118,23 +179,53 @@ export function BookHotelScreen() {
 
   const handleSelectDestination = useCallback((value: string) => {
     const trimmed = value.trim();
-    if (trimmed) {
-      setDestination(trimmed);
-    }
-    setDestinationQuery('');
-    setDestinationModalVisible(false);
+    if (!trimmed) return;
+    setDestination(trimmed);
+    setDestinationFocused(false);
+    Keyboard.dismiss();
   }, []);
+
+  const handleClearDestination = useCallback(() => {
+    setDestination('');
+    setDestinationFocused(true);
+  }, []);
+
+  const openTravellersProfile = useCallback(() => {
+    requestMainTab('profile');
+    router.replace('/');
+  }, [router]);
 
   const handleSearchHotels = useCallback(async () => {
     if (isSearching) return;
+    const destinationLabel = destination.trim();
+    if (!destinationLabel) {
+      setSearchError('Enter a destination to search hotels.');
+      setDestinationFocused(true);
+      return;
+    }
+    if (travellersLoading) {
+      setSearchError('Loading linked travellers. Please wait a moment.');
+      return;
+    }
+    if (maxGuests < 1) {
+      setSearchError('Add at least one linked traveller before booking a hotel.');
+      return;
+    }
+    if (totalAdults < 1 || totalAdults > maxGuests) {
+      setSearchError(`Guest count must be between 1 and ${maxGuests} linked travellers.`);
+      return;
+    }
+
     setSearchError(null);
+    setDestinationFocused(false);
+    Keyboard.dismiss();
     setIsSearching(true);
 
     const params: HotelSearchParams = {
-      destinationId: resolveDestinationId(destination),
+      destinationId: resolveDestinationId(destinationLabel),
       checkInDate: format(checkIn, 'yyyy-MM-dd'),
       checkOutDate: format(checkOut, 'yyyy-MM-dd'),
-      occupancies: adultsByRoom.map((adults) => ({ adults })),
+      occupancies: safeAdultsByRoom.map((adults) => ({ adults })),
       page: 0,
       propertyTypes: ['HOTEL', 'RESORT'],
     };
@@ -142,7 +233,7 @@ export function BookHotelScreen() {
     try {
       const response = await searchHotels(params);
       setLastHotelSearchSession({
-        destinationLabel: destination,
+        destinationLabel,
         params,
         response,
       });
@@ -155,7 +246,17 @@ export function BookHotelScreen() {
     } finally {
       setIsSearching(false);
     }
-  }, [adultsByRoom, checkIn, checkOut, destination, isSearching, router]);
+  }, [
+    checkIn,
+    checkOut,
+    destination,
+    isSearching,
+    maxGuests,
+    router,
+    safeAdultsByRoom,
+    totalAdults,
+    travellersLoading,
+  ]);
 
   return (
     <ScrollView
@@ -166,7 +267,7 @@ export function BookHotelScreen() {
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Go back"
+        accessibilityLabel="Go Back"
         onPress={() => router.back()}
         style={styles.backPressable}
       >
@@ -187,28 +288,108 @@ export function BookHotelScreen() {
       </View>
 
       <View style={styles.card}>
-        {/* Destination */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Destination: ${destination}`}
-          onPress={() => {
-            setDestinationQuery('');
-            setDestinationModalVisible(true);
-          }}
-        >
-          <View style={styles.destinationSection}>
-            <View style={styles.destinationIconWell}>
-              <Feather name="map-pin" size={17} color={colors.forest} />
-            </View>
-            <View style={styles.destinationTextCol}>
-              <Text style={styles.sectionLabel}>DESTINATION</Text>
-              <Text style={styles.destinationValue} numberOfLines={1}>
-                {destination}
-              </Text>
-            </View>
-            <Feather name="chevron-right" size={18} color={colors.muted} />
+        {/* Destination — inline typeahead (no modal) */}
+        <View style={styles.destinationSection}>
+          <View style={styles.destinationIconWell}>
+            <Feather name="map-pin" size={17} color={colors.forest} />
           </View>
-        </Pressable>
+          <View style={styles.destinationTextCol}>
+            <Text style={styles.sectionLabel}>DESTINATION</Text>
+            <TextInput
+              value={destination}
+              onChangeText={(text) => {
+                setDestination(text);
+                setDestinationFocused(true);
+              }}
+              onFocus={() => setDestinationFocused(true)}
+              onBlur={() => {
+                // Delay so suggestion Pressable can register the tap first.
+                setTimeout(() => setDestinationFocused(false), 120);
+              }}
+              placeholder="City, region, or hotel"
+              placeholderTextColor={colors.muted}
+              style={styles.destinationInput}
+              autoCapitalize="words"
+              autoCorrect={false}
+              returnKeyType="search"
+              accessibilityLabel="Destination search"
+            />
+          </View>
+          {destination.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear Destination"
+              onPress={handleClearDestination}
+              hitSlop={8}
+            >
+              <View style={styles.clearButton}>
+                <Feather name="x" size={14} color={colors.muted} />
+              </View>
+            </Pressable>
+          ) : (
+            <Feather name="search" size={16} color={colors.muted} />
+          )}
+        </View>
+
+        {showDestinationSuggestions ? (
+          <View style={styles.suggestionsPanel}>
+            <Text style={styles.suggestionsHeading}>
+              {destinationQuery ? 'Matching destinations' : 'Popular destinations'}
+            </Text>
+
+            {destinationQuery && !exactDestinationMatch ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Use ${destination.trim()}`}
+                onPress={() => handleSelectDestination(destination)}
+              >
+                <View style={styles.suggestionRow}>
+                  <View style={styles.suggestionIcon}>
+                    <Feather name="search" size={14} color={colors.forest} />
+                  </View>
+                  <View style={styles.suggestionTextCol}>
+                    <Text style={styles.suggestionTitle} numberOfLines={1}>
+                      {`Search "${destination.trim()}"`}
+                    </Text>
+                    <Text style={styles.suggestionSubtitle}>Use this destination</Text>
+                  </View>
+                </View>
+              </Pressable>
+            ) : null}
+
+            {filteredDestinations.map((item) => {
+              const selected = item.toLowerCase() === destinationQuery;
+              return (
+                <Pressable
+                  key={item}
+                  accessibilityRole="button"
+                  accessibilityLabel={item}
+                  onPress={() => handleSelectDestination(item)}
+                >
+                  <View style={[styles.suggestionRow, selected && styles.suggestionRowSelected]}>
+                    <View style={styles.suggestionIcon}>
+                      <Feather name="map-pin" size={14} color={colors.forest} />
+                    </View>
+                    <View style={styles.suggestionTextCol}>
+                      <Text
+                        style={[styles.suggestionTitle, selected && styles.suggestionTitleSelected]}
+                        numberOfLines={1}
+                      >
+                        {item}
+                      </Text>
+                      <Text style={styles.suggestionSubtitle}>Popular destination</Text>
+                    </View>
+                    {selected ? <Feather name="check" size={16} color={colors.forest} /> : null}
+                  </View>
+                </Pressable>
+              );
+            })}
+
+            {destinationQuery && filteredDestinations.length === 0 ? (
+              <Text style={styles.suggestionsEmpty}>No popular matches. You can still search.</Text>
+            ) : null}
+          </View>
+        ) : null}
 
         <View style={styles.divider} />
 
@@ -262,6 +443,13 @@ export function BookHotelScreen() {
         {/* Rooms and Guests */}
         <View style={styles.guestsSection}>
           <Text style={[styles.sectionLabel, styles.guestsHeading]}>ROOMS AND GUESTS</Text>
+          <Text style={styles.travellerHint}>
+            {travellersLoading
+              ? 'Checking linked travellers…'
+              : maxGuests > 0
+                ? `${maxGuests} linked traveller${maxGuests === 1 ? '' : 's'} available · ${totalAdults} selected`
+                : 'No linked travellers yet. Add travellers before searching.'}
+          </Text>
 
           <View style={styles.stepperRow}>
             <Text style={styles.stepperLabel}>Rooms</Text>
@@ -269,28 +457,39 @@ export function BookHotelScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Decrease rooms"
-                disabled={rooms <= MIN_ROOMS}
+                disabled={safeRooms <= MIN_ROOMS || maxGuests < 1}
                 onPress={() => handleRoomsChange(-1)}
               >
-                <View style={[styles.stepperButton, rooms <= MIN_ROOMS && styles.stepperDisabled]}>
+                <View
+                  style={[
+                    styles.stepperButton,
+                    (safeRooms <= MIN_ROOMS || maxGuests < 1) && styles.stepperDisabled,
+                  ]}
+                >
                   <Feather name="minus" size={15} color={colors.forest} />
                 </View>
               </Pressable>
-              <Text style={styles.stepperCount}>{rooms}</Text>
+              <Text style={styles.stepperCount}>{safeRooms}</Text>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Increase rooms"
-                disabled={rooms >= MAX_ROOMS}
+                disabled={safeRooms >= maxRooms || totalAdults >= maxGuests || maxGuests < 1}
                 onPress={() => handleRoomsChange(1)}
               >
-                <View style={[styles.stepperButton, rooms >= MAX_ROOMS && styles.stepperDisabled]}>
+                <View
+                  style={[
+                    styles.stepperButton,
+                    (safeRooms >= maxRooms || totalAdults >= maxGuests || maxGuests < 1) &&
+                      styles.stepperDisabled,
+                  ]}
+                >
                   <Feather name="plus" size={15} color={colors.forest} />
                 </View>
               </Pressable>
             </View>
           </View>
 
-          {adultsByRoom.map((adultCount, index) => (
+          {safeAdultsByRoom.map((adultCount, index) => (
             <View key={`room-${index + 1}`}>
               <View style={styles.rowDivider} />
               <View style={styles.stepperRow}>
@@ -299,13 +498,13 @@ export function BookHotelScreen() {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Decrease adults for Room ${index + 1}`}
-                    disabled={adultCount <= MIN_ADULTS}
+                    disabled={adultCount <= MIN_ADULTS || maxGuests < 1}
                     onPress={() => handleAdultsChange(index, -1)}
                   >
                     <View
                       style={[
                         styles.stepperButton,
-                        adultCount <= MIN_ADULTS && styles.stepperDisabled,
+                        (adultCount <= MIN_ADULTS || maxGuests < 1) && styles.stepperDisabled,
                       ]}
                     >
                       <Feather name="minus" size={15} color={colors.forest} />
@@ -315,13 +514,14 @@ export function BookHotelScreen() {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Increase adults for Room ${index + 1}`}
-                    disabled={adultCount >= MAX_ADULTS}
+                    disabled={adultCount >= MAX_ADULTS || totalAdults >= maxGuests || maxGuests < 1}
                     onPress={() => handleAdultsChange(index, 1)}
                   >
                     <View
                       style={[
                         styles.stepperButton,
-                        adultCount >= MAX_ADULTS && styles.stepperDisabled,
+                        (adultCount >= MAX_ADULTS || totalAdults >= maxGuests || maxGuests < 1) &&
+                          styles.stepperDisabled,
                       ]}
                     >
                       <Feather name="plus" size={15} color={colors.forest} />
@@ -334,6 +534,28 @@ export function BookHotelScreen() {
         </View>
       </View>
 
+      {travellersError ? (
+        <View style={styles.errorBanner}>
+          <Feather name="alert-circle" size={16} color="#8B2635" />
+          <Text style={styles.errorBannerText}>{travellersError}</Text>
+          <Pressable onPress={() => void travellersQuery.refetch()}>
+            <Text style={styles.retryInline}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {!travellersLoading && maxGuests < 1 ? (
+        <View style={styles.infoBanner}>
+          <Feather name="users" size={16} color={colors.forest} />
+          <Text style={styles.infoBannerText}>
+            Hotel guests must be linked travellers for this client.
+          </Text>
+          <Pressable onPress={openTravellersProfile}>
+            <Text style={styles.retryInline}>Add Travellers</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       {searchError ? (
         <View style={styles.errorBanner}>
           <Feather name="alert-circle" size={16} color="#8B2635" />
@@ -343,90 +565,24 @@ export function BookHotelScreen() {
 
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Search hotels"
-        disabled={isSearching}
+        accessibilityLabel="Search Hotels"
+        disabled={isSearching || travellersLoading || maxGuests < 1}
         onPress={() => void handleSearchHotels()}
         style={styles.ctaPressable}
       >
-        <View style={[styles.ctaButton, isSearching && styles.ctaButtonDisabled]}>
-          {isSearching ? (
+        <View
+          style={[
+            styles.ctaButton,
+            (isSearching || travellersLoading || maxGuests < 1) && styles.ctaButtonDisabled,
+          ]}
+        >
+          {isSearching || travellersLoading ? (
             <ActivityIndicator size="small" color={colors.sand} />
           ) : (
-            <Text style={styles.ctaText}>Search hotels</Text>
+            <Text style={styles.ctaText}>Search Hotels</Text>
           )}
         </View>
       </Pressable>
-
-      {/* Destination Picker Modal */}
-      <Modal
-        visible={destinationModalVisible}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setDestinationModalVisible(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Select destination</Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Close destination picker"
-                onPress={() => setDestinationModalVisible(false)}
-              >
-                <Feather name="x" size={20} color={colors.forest} />
-              </Pressable>
-            </View>
-
-            <View style={styles.searchInputWrap}>
-              <Feather name="search" size={16} color={colors.muted} />
-              <TextInput
-                value={destinationQuery}
-                onChangeText={setDestinationQuery}
-                placeholder="City, region, or hotel"
-                placeholderTextColor={colors.muted}
-                style={styles.searchInput}
-                autoFocus
-                returnKeyType="done"
-                onSubmitEditing={() => {
-                  if (destinationQuery.trim()) {
-                    handleSelectDestination(destinationQuery);
-                  }
-                }}
-              />
-            </View>
-
-            {destinationQuery.trim().length > 0 ? (
-              <Pressable onPress={() => handleSelectDestination(destinationQuery)}>
-                <View style={styles.customOptionRow}>
-                  <Feather name="map-pin" size={15} color={colors.forest} />
-                  <Text style={styles.customOptionText}>{`Use "${destinationQuery.trim()}"`}</Text>
-                </View>
-              </Pressable>
-            ) : null}
-
-            <ScrollView style={styles.destinationList} keyboardShouldPersistTaps="handled">
-              {filteredDestinations.map((item) => {
-                const selected = item === destination;
-                return (
-                  <Pressable key={item} onPress={() => handleSelectDestination(item)}>
-                    <View style={styles.destinationOptionRow}>
-                      <Text
-                        style={[
-                          styles.destinationOptionText,
-                          selected && styles.destinationOptionSelected,
-                        ]}
-                      >
-                        {item}
-                      </Text>
-                      {selected ? <Feather name="check" size={16} color={colors.forest} /> : null}
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
 
       {/* Android native DateTimePicker */}
       {Platform.OS === 'android' && activeDateField !== null ? (
@@ -540,13 +696,13 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     borderColor: colors.border,
-    overflow: 'hidden',
   },
   destinationSection: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 18,
-    paddingVertical: 18,
+    paddingTop: 16,
+    paddingBottom: 14,
     gap: 14,
   },
   destinationIconWell: {
@@ -559,7 +715,7 @@ const styles = StyleSheet.create({
   },
   destinationTextCol: {
     flex: 1,
-    gap: 3,
+    gap: 2,
   },
   sectionLabel: {
     fontFamily: fontFamily.manrope.semibold,
@@ -567,10 +723,80 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
     color: colors.muted,
   },
-  destinationValue: {
+  destinationInput: {
     fontFamily: fontFamily.manrope.medium,
     fontSize: 16,
     color: colors.forest,
+    paddingVertical: 2,
+    margin: 0,
+  },
+  clearButton: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  suggestionsPanel: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+    backgroundColor: '#FBFAF8',
+    paddingBottom: 6,
+  },
+  suggestionsHeading: {
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 4,
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 11,
+    letterSpacing: 0.6,
+    color: colors.muted,
+    textTransform: 'uppercase',
+  },
+  suggestionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+  },
+  suggestionRowSelected: {
+    backgroundColor: '#F1EDE4',
+  },
+  suggestionIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#EAE3D5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  suggestionTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  suggestionTitle: {
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 15,
+    color: colors.forest,
+  },
+  suggestionTitleSelected: {
+    fontFamily: fontFamily.manrope.semibold,
+  },
+  suggestionSubtitle: {
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 12,
+    color: colors.muted,
+  },
+  suggestionsEmpty: {
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 13,
+    color: colors.muted,
   },
   divider: {
     height: 1,
@@ -623,7 +849,14 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
   },
   guestsHeading: {
-    marginBottom: 12,
+    marginBottom: 8,
+  },
+  travellerHint: {
+    marginBottom: 10,
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.muted,
   },
   stepperRow: {
     flexDirection: 'row',
@@ -685,6 +918,31 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     color: '#8B2635',
   },
+  infoBanner: {
+    marginTop: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#F3EEE4',
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  infoBannerText: {
+    flex: 1,
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.forest,
+  },
+  retryInline: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 13,
+    color: colors.forest,
+    textDecorationLine: 'underline',
+  },
   ctaPressable: {
     marginTop: 22,
   },
@@ -710,15 +968,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(27, 41, 21, 0.38)',
     justifyContent: 'flex-end',
   },
-  modalSheet: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingHorizontal: 20,
-    paddingTop: 18,
-    paddingBottom: 28,
-    maxHeight: '72%',
-  },
   iosDateSheet: {
     backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 20,
@@ -742,55 +991,5 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.manrope.semibold,
     fontSize: 15,
     color: colors.forest,
-  },
-  searchInputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    minHeight: 44,
-    backgroundColor: colors.card,
-  },
-  searchInput: {
-    flex: 1,
-    fontFamily: fontFamily.manrope.regular,
-    fontSize: 15,
-    color: colors.forest,
-    paddingVertical: 8,
-  },
-  customOptionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  customOptionText: {
-    fontFamily: fontFamily.manrope.medium,
-    fontSize: 15,
-    color: colors.forest,
-  },
-  destinationList: {
-    marginTop: 6,
-  },
-  destinationOptionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  destinationOptionText: {
-    fontFamily: fontFamily.manrope.regular,
-    fontSize: 15,
-    color: colors.forest,
-  },
-  destinationOptionSelected: {
-    fontFamily: fontFamily.manrope.semibold,
   },
 });

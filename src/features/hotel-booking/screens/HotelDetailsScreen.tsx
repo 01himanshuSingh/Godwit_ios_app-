@@ -231,7 +231,7 @@ export function HotelDetailsScreen() {
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Go back"
+          accessibilityLabel="Go Back"
           onPress={() => router.back()}
           style={styles.backPressable}
         >
@@ -352,7 +352,7 @@ export function HotelDetailsScreen() {
                 {aboutText.length > 160 ? (
                   <Pressable onPress={() => setAboutExpanded((prev) => !prev)}>
                     <Text style={styles.readMoreText}>
-                      {aboutExpanded ? 'Show less' : 'Read more'}
+                      {aboutExpanded ? 'Show Less' : 'Read More'}
                     </Text>
                   </Pressable>
                 ) : null}
@@ -378,7 +378,7 @@ export function HotelDetailsScreen() {
                 {amenities.length > 6 ? (
                   <Pressable onPress={() => setShowAllAmenities((prev) => !prev)}>
                     <Text style={styles.readMoreText}>
-                      {showAllAmenities ? 'Show fewer' : `Show all (${amenities.length})`}
+                      {showAllAmenities ? 'Show Fewer' : `Show All (${amenities.length})`}
                     </Text>
                   </Pressable>
                 ) : null}
@@ -428,7 +428,9 @@ export function HotelDetailsScreen() {
             ) : null}
 
             {/* Payment Info Line */}
-            <Text style={styles.paymentNote}>Payment is made securely in the Godwit app.</Text>
+            <Text style={styles.paymentNote}>
+              Reserve in the Godwit app. Payment can be settled later.
+            </Text>
             {details?.acceptedPaymentMethods && details.acceptedPaymentMethods.length > 0 ? (
               <Text style={styles.acceptedMethodsText}>
                 Accepted: {details.acceptedPaymentMethods.join(' · ')}
@@ -453,11 +455,11 @@ export function HotelDetailsScreen() {
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Choose room"
+            accessibilityLabel="Choose Room"
             onPress={handleChooseRoom}
           >
             <View style={styles.chooseRoomButton}>
-              <Text style={styles.chooseRoomText}>Choose room</Text>
+              <Text style={styles.chooseRoomText}>Choose Room</Text>
             </View>
           </Pressable>
         </View>

@@ -239,7 +239,7 @@ export function HotelResultsScreen() {
           <View style={styles.headerBlock}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Go back"
+              accessibilityLabel="Go Back"
               onPress={() => router.back()}
               style={styles.backPressable}
             >
