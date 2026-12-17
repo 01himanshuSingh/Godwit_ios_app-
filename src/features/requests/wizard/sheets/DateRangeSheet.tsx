@@ -1,5 +1,6 @@
 /**
- * Range calendar bottom sheet — check-in / check-out with nights chip.
+ * Hotel-style stay date range sheet (Booking.com / Expedia pattern).
+ * Tap check-in → tap check-out → Apply. Simple calendar, large day targets.
  */
 import {
   addDays,
@@ -9,13 +10,14 @@ import {
   format,
   isBefore,
   isSameDay,
+  isSameMonth,
   isWithinInterval,
   startOfDay,
   startOfMonth,
   startOfWeek,
 } from 'date-fns';
-import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState, type ElementRef } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { SheetModal } from '@/features/requests/wizard/sheets/SheetModal';
 import { colors } from '@/ui/tokens/colors';
@@ -32,7 +34,7 @@ type DateRangeSheetProps = {
   /** When true in range mode, end date is optional (Done with start only). */
   optionalEnd?: boolean;
   title?: string;
-  footerHint?: string;
+  footerHint?: string | null;
   nightsLabel?: boolean;
   /** How many months ahead to show (including current). */
   monthCount?: number;
@@ -43,18 +45,38 @@ function nightsBetween(a: Date | null, b: Date | null): number {
   return Math.max(0, differenceInCalendarDays(startOfDay(b), startOfDay(a)));
 }
 
+function useCalendarLayout(width: number) {
+  const narrow = width < 360;
+  const padH = narrow ? 12 : 16;
+  const usable = Math.max(280, width - padH * 2);
+  const daySize = Math.min(48, Math.max(40, Math.floor(usable / 7)));
+  return {
+    narrow,
+    padH,
+    daySize,
+    dayFont: daySize >= 46 ? 15 : 14,
+    heightRatio: narrow ? 0.94 : 0.9,
+  };
+}
+
 function MonthGrid({
   month,
   today,
   rangeStart,
   rangeEnd,
+  daySize,
+  dayFont,
   onSelect,
+  onLayoutY,
 }: {
   month: Date;
   today: Date;
   rangeStart: Date | null;
   rangeEnd: Date | null;
+  daySize: number;
+  dayFont: number;
   onSelect: (day: Date) => void;
+  onLayoutY?: (y: number) => void;
 }) {
   const weeks = useMemo(() => {
     const start = startOfWeek(startOfMonth(month), { weekStartsOn: 1 });
@@ -72,15 +94,8 @@ function MonthGrid({
   }, [month]);
 
   return (
-    <View style={styles.monthBlock}>
+    <View style={styles.monthBlock} onLayout={(e) => onLayoutY?.(e.nativeEvent.layout.y)}>
       <Text style={styles.monthTitle}>{format(month, 'MMMM yyyy')}</Text>
-      <View style={styles.dowRow}>
-        {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => (
-          <Text key={`${d}-${i}`} style={styles.dow}>
-            {d}
-          </Text>
-        ))}
-      </View>
       {weeks.map((week, wi) => (
         <View key={wi} style={styles.weekRow}>
           {week.map((day) => {
@@ -88,12 +103,11 @@ function MonthGrid({
             const inMonth = day.getMonth() === month.getMonth();
             const past = isBefore(dayStart, today);
             const disabled = !inMonth || past;
-            const isStart = rangeStart ? isSameDay(dayStart, rangeStart) : false;
-            const isEnd = rangeEnd ? isSameDay(dayStart, rangeEnd) : false;
+            const isStart = Boolean(rangeStart && isSameDay(dayStart, rangeStart));
+            const isEnd = Boolean(rangeEnd && isSameDay(dayStart, rangeEnd));
             const inRange =
-              rangeStart &&
-              rangeEnd &&
-              isWithinInterval(dayStart, { start: rangeStart, end: rangeEnd }) &&
+              Boolean(rangeStart && rangeEnd) &&
+              isWithinInterval(dayStart, { start: rangeStart as Date, end: rangeEnd as Date }) &&
               !isStart &&
               !isEnd;
 
@@ -102,11 +116,15 @@ function MonthGrid({
                 key={`${month.getFullYear()}-${month.getMonth()}-${day.getDate()}-${inMonth ? 'in' : 'out'}`}
                 disabled={disabled}
                 onPress={() => onSelect(dayStart)}
-                hitSlop={4}
                 accessibilityRole="button"
                 accessibilityState={{ disabled, selected: isStart || isEnd }}
                 style={[
                   styles.dayCell,
+                  {
+                    width: daySize,
+                    height: daySize,
+                    borderRadius: daySize / 2,
+                  },
                   inRange && styles.dayInRange,
                   (isStart || isEnd) && styles.dayEndpoint,
                   !inMonth && styles.dayOutside,
@@ -115,6 +133,7 @@ function MonthGrid({
                 <Text
                   style={[
                     styles.dayText,
+                    { fontSize: dayFont },
                     disabled && styles.dayMuted,
                     (isStart || isEnd) && styles.dayEndpointText,
                   ]}
@@ -138,11 +157,13 @@ export function DateRangeSheet({
   onApply,
   mode = 'range',
   optionalEnd = false,
-  title = 'Select Dates',
-  footerHint = 'Check-in from 3:00 PM · Check-out until 12:00 PM',
+  title = 'Select dates',
+  footerHint = null,
   nightsLabel = true,
   monthCount = 12,
 }: DateRangeSheetProps) {
+  const { width } = useWindowDimensions();
+  const layout = useCalendarLayout(width);
   const today = useMemo(() => startOfDay(new Date()), []);
   const [start, setStart] = useState<Date | null>(checkIn);
   const [end, setEnd] = useState<Date | null>(checkOut);
@@ -150,8 +171,9 @@ export function DateRangeSheet({
     ? `open:${checkIn?.getTime() ?? 'x'}:${checkOut?.getTime() ?? 'x'}`
     : 'closed';
   const [syncedKey, setSyncedKey] = useState(openSyncKey);
+  const scrollRef = useRef<ElementRef<typeof ScrollView>>(null);
+  const monthY = useRef<Record<string, number>>({});
 
-  // Sync draft range when the sheet opens (adjust state during render — not an effect).
   if (syncedKey !== openSyncKey) {
     setSyncedKey(openSyncKey);
     if (visible) {
@@ -165,7 +187,21 @@ export function DateRangeSheet({
     const count = Math.min(Math.max(monthCount, 2), 18);
     return Array.from({ length: count }, (_, i) => addMonths(first, i));
   }, [monthCount, today]);
+
   const nights = nightsBetween(start, end);
+
+  useEffect(() => {
+    if (!visible) return;
+    const focus = start || checkIn || today;
+    const month = months.find((m) => isSameMonth(m, focus));
+    if (!month) return;
+    const key = `${month.getFullYear()}-${month.getMonth()}`;
+    const y = monthY.current[key];
+    if (typeof y !== 'number') return;
+    requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({ y: Math.max(0, y - 6), animated: false });
+    });
+  }, [visible, start, checkIn, today, months]);
 
   function onSelect(day: Date) {
     const d = startOfDay(day);
@@ -174,12 +210,10 @@ export function DateRangeSheet({
       setEnd(null);
       return;
     }
-    if (!start || (start && end)) {
-      setStart(d);
-      setEnd(null);
-      return;
-    }
-    if (isBefore(d, start) || isSameDay(d, start)) {
+
+    // Industry pattern: first tap = check-in; second later tap = check-out;
+    // tap again after a full range (or on/before start) = restart check-in.
+    if (!start || (start && end) || isBefore(d, start) || isSameDay(d, start)) {
       setStart(d);
       setEnd(null);
       return;
@@ -187,21 +221,10 @@ export function DateRangeSheet({
     setEnd(d);
   }
 
-  const rangeLabel =
-    mode === 'single'
-      ? start
-        ? format(start, 'EEE, d MMM yyyy')
-        : 'Select a date'
-      : start && end
-        ? `${format(start, 'EEE, d MMM')} — ${format(end, 'EEE, d MMM')}`
-        : start
-          ? `${format(start, 'EEE, d MMM')} — Select check-out`
-          : 'Select check-in and check-out';
-
-  const canDone =
+  const canApply =
     mode === 'single' ? Boolean(start) : optionalEnd ? Boolean(start) : Boolean(start && end);
 
-  const handleDone = () => {
+  const handleApply = () => {
     if (mode === 'single' && start) {
       onApply(start, null);
       return;
@@ -215,70 +238,103 @@ export function DateRangeSheet({
     }
   };
 
+  const applyLabel =
+    mode === 'range' && start && !end
+      ? 'Select check-out date'
+      : nightsLabel && nights > 0
+        ? `Apply · ${nights} night${nights === 1 ? '' : 's'}`
+        : 'Apply';
+
   return (
     <SheetModal
       visible={visible}
       onClose={onClose}
       title={title}
-      leftAction={{ label: 'Cancel', onPress: onClose }}
+      leftAction={{ label: 'Close', onPress: onClose }}
       rightAction={{
-        label: 'Reset',
+        label: 'Clear',
         onPress: () => {
           setStart(null);
           setEnd(null);
         },
       }}
-      heightRatio={0.9}
+      heightRatio={layout.heightRatio}
       fillHeight
-      contentStyle={styles.sheetBody}
+      contentStyle={[styles.sheetBody, { paddingHorizontal: layout.padH }]}
       footer={
-        <View style={styles.footer}>
+        <View style={[styles.footer, { paddingHorizontal: layout.padH }]}>
           {footerHint ? <Text style={styles.footerHint}>{footerHint}</Text> : null}
           <Pressable
             accessibilityRole="button"
-            disabled={!canDone}
-            onPress={handleDone}
-            style={[styles.doneBtn, !canDone && styles.doneDisabled]}
+            disabled={!canApply}
+            onPress={handleApply}
+            style={[styles.applyBtn, !canApply && styles.applyDisabled]}
           >
-            <Text style={styles.doneLabel}>
-              {nightsLabel && nights > 0
-                ? `Done (${nights} night${nights === 1 ? '' : 's'})`
-                : 'Done'}
-            </Text>
+            <Text style={styles.applyLabel}>{applyLabel}</Text>
           </Pressable>
         </View>
       }
     >
-      <View style={styles.rangeCard}>
-        <Text style={styles.rangeEyebrow}>SELECTED RANGE</Text>
-        <View style={styles.rangeRow}>
-          <Text style={styles.rangeValue}>{rangeLabel}</Text>
-          {nights > 0 ? (
-            <View style={styles.nightsChip}>
-              <Text style={styles.nightsChipText}>
-                {nights} night{nights === 1 ? '' : 's'}
-              </Text>
-            </View>
-          ) : null}
+      {/* Booking-style summary strip */}
+      <View style={styles.summaryRow}>
+        <View style={styles.summaryCol}>
+          <Text style={styles.summaryLabel}>Check-in</Text>
+          <Text style={styles.summaryValue} numberOfLines={1}>
+            {start ? format(start, 'EEE d MMM') : 'Add date'}
+          </Text>
+        </View>
+        <View style={styles.summaryMid}>
+          <View style={styles.summaryDash} />
+          {nights > 0 ? <Text style={styles.nightsBadge}>{nights}n</Text> : null}
+          <View style={styles.summaryDash} />
+        </View>
+        <View style={[styles.summaryCol, styles.summaryColEnd]}>
+          <Text style={styles.summaryLabel}>Check-out</Text>
+          <Text style={styles.summaryValue} numberOfLines={1}>
+            {end ? format(end, 'EEE d MMM') : 'Add date'}
+          </Text>
         </View>
       </View>
 
+      <View style={styles.dowRow}>
+        {(layout.narrow
+          ? ['M', 'T', 'W', 'T', 'F', 'S', 'S']
+          : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+        ).map((label, i) => (
+          <Text
+            key={`${label}-${i}`}
+            style={[styles.dow, { width: layout.daySize, fontSize: layout.narrow ? 12 : 12 }]}
+          >
+            {label}
+          </Text>
+        ))}
+      </View>
+
       <ScrollView
+        ref={scrollRef}
         style={styles.calScroll}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.calScrollContent}
         keyboardShouldPersistTaps="handled"
       >
-        {months.map((m) => (
-          <MonthGrid
-            key={`${m.getFullYear()}-${m.getMonth()}`}
-            month={m}
-            today={today}
-            rangeStart={start}
-            rangeEnd={end}
-            onSelect={onSelect}
-          />
-        ))}
+        {months.map((month) => {
+          const key = `${month.getFullYear()}-${month.getMonth()}`;
+          return (
+            <MonthGrid
+              key={key}
+              month={month}
+              today={today}
+              rangeStart={start}
+              rangeEnd={end}
+              daySize={layout.daySize}
+              dayFont={layout.dayFont}
+              onSelect={onSelect}
+              onLayoutY={(y) => {
+                monthY.current[key] = y;
+              }}
+            />
+          );
+        })}
       </ScrollView>
     </SheetModal>
   );
@@ -288,126 +344,140 @@ const styles = StyleSheet.create({
   sheetBody: {
     flex: 1,
     minHeight: 0,
+    paddingTop: 2,
   },
-  rangeCard: {
-    backgroundColor: colors.card,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 14,
-    marginBottom: 12,
-    gap: 6,
-  },
-  rangeEyebrow: {
-    fontFamily: fontFamily.manrope.semibold,
-    fontSize: 10,
-    letterSpacing: 1.1,
-    color: colors.muted,
-  },
-  rangeRow: {
+  summaryRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
+    marginBottom: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: '#FBFAF8',
   },
-  rangeValue: {
+  summaryCol: {
     flex: 1,
+    gap: 2,
+  },
+  summaryColEnd: {
+    alignItems: 'flex-end',
+  },
+  summaryLabel: {
     fontFamily: fontFamily.manrope.medium,
+    fontSize: 11,
+    color: colors.muted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  summaryValue: {
+    fontFamily: fontFamily.manrope.semibold,
     fontSize: 15,
     color: colors.forest,
   },
-  nightsChip: {
-    backgroundColor: colors.sand,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+  summaryMid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 6,
   },
-  nightsChipText: {
+  summaryDash: {
+    width: 10,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.border,
+  },
+  nightsBadge: {
     fontFamily: fontFamily.manrope.semibold,
     fontSize: 12,
     color: colors.forest,
+    backgroundColor: colors.sand,
+    overflow: 'hidden',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  dowRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingBottom: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  dow: {
+    textAlign: 'center',
+    fontFamily: fontFamily.manrope.medium,
+    color: colors.muted,
   },
   calScroll: {
     flex: 1,
     minHeight: 0,
   },
   calScrollContent: {
-    paddingBottom: 16,
+    paddingTop: 10,
+    paddingBottom: 20,
     gap: 18,
   },
   monthBlock: {
-    gap: 8,
+    gap: 4,
   },
   monthTitle: {
-    fontFamily: fontFamily.cormorant.regular,
-    fontSize: 22,
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 16,
     color: colors.forest,
-  },
-  dowRow: {
-    flexDirection: 'row',
-  },
-  dow: {
-    flex: 1,
-    textAlign: 'center',
-    fontFamily: fontFamily.manrope.medium,
-    fontSize: 12,
-    color: colors.muted,
+    marginBottom: 6,
   },
   weekRow: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
   },
   dayCell: {
-    flex: 1,
-    aspectRatio: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    maxHeight: 44,
   },
   dayInRange: {
-    backgroundColor: colors.surface,
+    backgroundColor: '#EAE3D5',
+    borderRadius: 0,
   },
   dayEndpoint: {
     backgroundColor: colors.forest,
-    borderRadius: 22,
   },
   dayOutside: {
-    opacity: 0.35,
+    opacity: 0.25,
   },
   dayText: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 14,
     color: colors.forest,
   },
   dayMuted: {
     color: colors.muted,
-    textDecorationLine: 'line-through',
   },
   dayEndpointText: {
     color: colors.sand,
+    fontFamily: fontFamily.manrope.semibold,
   },
   footer: {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
-    paddingHorizontal: 16,
     paddingTop: 12,
-    gap: 10,
+    gap: 8,
   },
   footerHint: {
     fontFamily: fontFamily.manrope.regular,
     fontSize: 12,
     color: colors.muted,
   },
-  doneBtn: {
+  applyBtn: {
     minHeight: 52,
-    borderRadius: 12,
+    borderRadius: 14,
     backgroundColor: colors.forest,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  doneDisabled: {
+  applyDisabled: {
     opacity: 0.4,
   },
-  doneLabel: {
+  applyLabel: {
     fontFamily: fontFamily.manrope.semibold,
     fontSize: 16,
     color: colors.sand,

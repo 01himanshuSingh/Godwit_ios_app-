@@ -144,6 +144,7 @@ export function mapSaleToInvoiceDetail(
   };
 
   const voucherUrl = readString(data.confirmationDoc) || readString(w.confirmationDoc) || null;
+  const invoiceId = readString(data.invoiceId) || readString(w.invoiceId) || null;
 
   return {
     saleId,
@@ -163,6 +164,8 @@ export function mapSaleToInvoiceDetail(
     status: data.saleStatus === false ? 'cancelled' : 'sold',
     statusBadge: null,
     pdfUrl: null,
+    invoiceId,
+    invoicePdfFileName: null,
     voucherUrl,
     documentPath,
   };

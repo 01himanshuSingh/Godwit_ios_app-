@@ -1,10 +1,14 @@
 /**
  * Single invoice (sale) for Payments → Invoice detail.
  * Path: admins/{adminId}/clients/{clientId}/sales/{saleId}
+ *
+ * Invoice PDF:
+ *   sale.invoiceId → admins/{adminId}/invoices/{invoiceId}.invoicePdfUrl
  */
 
 import { doc, getDoc, type DocumentData } from 'firebase/firestore';
 
+import { getInvoicePdf } from '@/lib/firebase/payments/getInvoicePdf';
 import type { GetClientInvoiceResult } from '@/lib/firebase/payments/invoiceDetailTypes';
 import { mapPaymentsLoadErrorToMessage } from '@/lib/firebase/payments/mapPaymentsLoadError';
 import { mapSaleToInvoiceDetail } from '@/lib/firebase/payments/mapSaleToInvoiceDetail';
@@ -50,7 +54,24 @@ export async function getClientInvoice(adminId: string, clientId: string, saleId
     const hasName = Boolean(readString(data.clientName) || readString(walkIn.clientName));
     const clientNameFallback = hasName ? '' : await loadClientDisplayName(aid, cid);
 
-    return mapSaleToInvoiceDetail(sid, data, cid, ref.path, clientNameFallback);
+    const detail = mapSaleToInvoiceDetail(sid, data, cid, ref.path, clientNameFallback);
+
+    if (!detail.invoiceId) {
+      return detail;
+    }
+
+    try {
+      const pdf = await getInvoicePdf(aid, detail.invoiceId);
+      return {
+        ...detail,
+        pdfUrl: pdf?.invoicePdfUrl ?? null,
+        invoicePdfFileName: pdf?.invoicePdfFileName ?? null,
+      };
+    } catch (error) {
+      // Sale detail still usable; PDF may still be generating.
+      console.warn('[getClientInvoice] invoice PDF lookup failed', error);
+      return detail;
+    }
   });
 }
 

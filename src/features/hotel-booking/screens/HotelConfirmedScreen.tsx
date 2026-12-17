@@ -1,10 +1,12 @@
 import Feather from '@expo/vector-icons/Feather';
+import { useQuery } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
 import { differenceInCalendarDays, format, isValid, parseISO } from 'date-fns';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Linking,
   Pressable,
@@ -21,6 +23,7 @@ import { getSelectedHotelForDetails } from '@/features/hotel-booking/api/hotelDe
 import {
   getConfirmedHotelOrder,
   hotelConfirmationNumber,
+  resolveHotelOrderSaleId,
   type HotelOrderStatusResponse,
 } from '@/features/hotel-booking/api/hotelPayment';
 import { getActiveBookingQuote } from '@/features/hotel-booking/api/hotelPriceCheck';
@@ -28,6 +31,8 @@ import { parseRateAmount, type HotelAddress } from '@/features/hotel-booking/api
 import { HotelSearchStateCard } from '@/features/hotel-booking/components/HotelSearchStateCard';
 import { homeContentInset } from '@/features/home/layout/homeContentInset';
 import { requestMainTab } from '@/features/home/tabBar/mainTabSelection';
+import { downloadSaleVoucherPdf, getSaleVoucherPdf } from '@/lib/firebase/sales/getSaleVoucherPdf';
+import { useActiveClientProfile } from '@/lib/session/useActiveClientProfile';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -94,18 +99,18 @@ function shortId(value: string, keep = 18): string {
   return `${trimmed.slice(0, keep)}...`;
 }
 
-function calendarDateStamp(value: string, time = '150000'): string {
-  return `${value.replace(/-/g, '')}T${time}Z`;
-}
-
 export function HotelConfirmedScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const inset = homeContentInset(width);
   const params = useLocalSearchParams<{ orderId?: string | string[] }>();
   const routeOrderId = Array.isArray(params.orderId) ? params.orderId[0] : params.orderId;
+  const { profile, isHydrating } = useActiveClientProfile();
+  const adminId = profile?.adminId?.trim() ?? '';
+  const clientId = profile?.clientId?.trim() ?? '';
 
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [voucherBusy, setVoucherBusy] = useState(false);
 
   const order: HotelOrderStatusResponse | null = getConfirmedHotelOrder();
   const quote = getActiveBookingQuote();
@@ -116,8 +121,31 @@ export function HotelConfirmedScreen() {
   const orderQuote = order?.quote;
   const confirmationNumber = hotelConfirmationNumber(order);
   const bookingReference = order?.bookingReference || routeOrderId || order?.orderId || '';
-  const providerReference =
-    order?.confirmation?.bookingId || order?.bookingId || order?.orderId || null;
+
+  const saleIdQuery = useQuery({
+    queryKey: ['hotel-booking', 'confirmed-sale-id', order],
+    queryFn: () => resolveHotelOrderSaleId(order),
+    enabled: Boolean(order),
+    staleTime: Infinity,
+  });
+  const saleId = saleIdQuery.data?.trim() || null;
+
+  const voucherScopeReady = Boolean(adminId && clientId && saleId) && !isHydrating;
+  const voucherQuery = useQuery({
+    queryKey: ['hotel-booking', 'confirmed-voucher', adminId, clientId, saleId],
+    queryFn: () => getSaleVoucherPdf(adminId, clientId, saleId as string),
+    enabled: voucherScopeReady,
+    retry: 2,
+    // Soft-poll while Cloud worker stamps sale.confirmationDoc.
+    refetchInterval: (query) => {
+      const url = query.state.data?.voucherUrl?.trim();
+      if (voucherScopeReady && !url) return 4000;
+      return false;
+    },
+  });
+
+  const voucherUrl = voucherQuery.data?.voucherUrl?.trim() || null;
+  const preparingVoucher = voucherScopeReady && !voucherUrl;
 
   const hotelName =
     orderQuote?.hotelName ||
@@ -209,29 +237,68 @@ export function HotelConfirmedScreen() {
     }
   };
 
-  const openTrips = () => {
+  const closeToTrips = () => {
     requestMainTab('trips');
     router.replace('/');
   };
 
-  const addToCalendar = () => {
-    if (!checkInDate || !checkOutDate) {
-      Alert.alert('Calendar', 'Stay dates are missing for this booking.');
+  /** Open active trip detail for this sale (same card path as Home → View Trip). */
+  const openActiveTrip = () => {
+    const tripSaleId = saleId?.trim() || '';
+    if (!tripSaleId || !adminId || !clientId) {
+      Alert.alert('Trip', 'This trip is still being prepared. Please try again in a moment.');
       return;
     }
-    const title = encodeURIComponent(`Hotel stay · ${hotelName}`);
-    const details = encodeURIComponent(
-      [
-        confirmationNumber ? `Confirmation ${confirmationNumber}` : null,
-        bookingReference ? `Reference ${bookingReference}` : null,
-        addressLabel,
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    );
-    const dates = `${calendarDateStamp(checkInDate, '150000')}/${calendarDateStamp(checkOutDate, '120000')}`;
-    void Linking.openURL(
-      `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${dates}&details=${details}`,
+    router.replace({
+      pathname: '/trips/[saleId]',
+      params: {
+        saleId: tripSaleId,
+        adminId,
+        clientId,
+      },
+    });
+  };
+
+  const downloadVoucher = async () => {
+    if (voucherBusy) return;
+
+    if (voucherUrl) {
+      setVoucherBusy(true);
+      try {
+        await downloadSaleVoucherPdf(voucherUrl, hotelName || 'hotel-voucher');
+      } catch {
+        Alert.alert('Voucher', 'Could not download the voucher PDF. Please try again.');
+      } finally {
+        setVoucherBusy(false);
+      }
+      return;
+    }
+
+    if (preparingVoucher || voucherQuery.isFetching) {
+      Alert.alert(
+        'Preparing voucher',
+        'Your voucher PDF is being generated. Please try again in a moment.',
+      );
+      void voucherQuery.refetch();
+      return;
+    }
+
+    if (!adminId || !clientId) {
+      Alert.alert('Voucher', 'Account details are missing. Please sign in again.');
+      return;
+    }
+
+    if (!saleId) {
+      Alert.alert(
+        'Preparing voucher',
+        'Your voucher PDF is being generated. Please try again in a moment.',
+      );
+      return;
+    }
+
+    Alert.alert(
+      'Voucher',
+      'This voucher PDF isn’t available yet. Please contact your travel director.',
     );
   };
 
@@ -261,7 +328,7 @@ export function HotelConfirmedScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Close confirmation"
-            onPress={openTrips}
+            onPress={closeToTrips}
             style={styles.closeButton}
           >
             <Feather name="x" size={18} color={colors.forest} />
@@ -442,12 +509,6 @@ export function HotelConfirmedScreen() {
               </Pressable>
             </View>
           </View>
-          {providerReference ? (
-            <View style={[styles.referenceBlock, styles.referenceBlockSpaced]}>
-              <Text style={styles.sectionLabel}>PROVIDER REFERENCE</Text>
-              <Text style={styles.referenceValue}>{shortId(providerReference, 24)}</Text>
-            </View>
-          ) : null}
         </View>
 
         <View style={styles.bottomSpacer} />
@@ -456,34 +517,35 @@ export function HotelConfirmedScreen() {
       <View style={[styles.footer, { paddingHorizontal: inset }]}>
         <Pressable
           accessibilityRole="button"
-          onPress={() =>
-            Alert.alert(
-              'Voucher',
-              'PDF voucher download will be available once the voucher endpoint is ready.',
-            )
-          }
+          accessibilityLabel={preparingVoucher ? 'Preparing voucher' : 'Download Voucher (PDF)'}
+          disabled={voucherBusy}
+          onPress={() => {
+            void downloadVoucher();
+          }}
         >
-          <View style={styles.primaryButton}>
-            <Text style={styles.primaryButtonText}>Download Voucher (PDF)</Text>
+          <View style={[styles.primaryButton, preparingVoucher && styles.primaryButtonMuted]}>
+            {voucherBusy || (preparingVoucher && voucherQuery.isFetching) ? (
+              <ActivityIndicator size="small" color={colors.primaryForeground} />
+            ) : null}
+            <Text style={styles.primaryButtonText}>
+              {voucherBusy
+                ? 'Downloading…'
+                : preparingVoucher
+                  ? 'Preparing voucher…'
+                  : 'Download Voucher (PDF)'}
+            </Text>
           </View>
         </Pressable>
 
-        <View style={styles.secondaryRow}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={addToCalendar}
-            style={styles.secondaryHalf}
-          >
-            <View style={styles.secondaryButton}>
-              <Text style={styles.secondaryButtonText}>Add To Calendar</Text>
-            </View>
-          </Pressable>
-          <Pressable accessibilityRole="button" onPress={openTrips} style={styles.secondaryHalf}>
-            <View style={styles.secondaryButton}>
-              <Text style={styles.secondaryButtonText}>View In Trips</Text>
-            </View>
-          </Pressable>
-        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="View Trip"
+          onPress={openActiveTrip}
+        >
+          <View style={styles.secondaryButton}>
+            <Text style={styles.secondaryButtonText}>View Trip</Text>
+          </View>
+        </Pressable>
       </View>
     </View>
   );
@@ -788,12 +850,6 @@ const styles = StyleSheet.create({
     color: colors.muted,
   },
   referenceBlock: {},
-  referenceBlockSpaced: {
-    marginTop: 14,
-    paddingTop: 14,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-  },
   referenceValueRow: {
     marginTop: 8,
     flexDirection: 'row',
@@ -821,35 +877,33 @@ const styles = StyleSheet.create({
     backgroundColor: colors.forest,
     borderRadius: 999,
     minHeight: 48,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
     paddingHorizontal: 16,
+  },
+  primaryButtonMuted: {
+    opacity: 0.85,
   },
   primaryButtonText: {
     fontFamily: fontFamily.manrope.semibold,
     fontSize: 15,
     color: colors.sand,
   },
-  secondaryRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  secondaryHalf: {
-    flex: 1,
-  },
   secondaryButton: {
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.card,
     borderRadius: 999,
-    minHeight: 44,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: 16,
   },
   secondaryButtonText: {
     fontFamily: fontFamily.manrope.semibold,
-    fontSize: 13,
+    fontSize: 15,
     color: colors.forest,
   },
 });

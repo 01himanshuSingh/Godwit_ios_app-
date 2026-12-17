@@ -1,6 +1,6 @@
 /**
- * Payments → Invoice detail card + PDF actions.
- * Responsive type scale for mobile readability; CRM fields only.
+ * Payments → Invoice detail card + invoice PDF actions.
+ * PDF from admins/{adminId}/invoices/{invoiceId}.invoicePdfUrl (not sale.confirmationDoc).
  */
 import Feather from '@expo/vector-icons/Feather';
 import { useMemo, useState } from 'react';
@@ -8,12 +8,15 @@ import { Alert, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'r
 
 import { paymentsTypeScaleForWidth } from '@/features/profile/payments/paymentsTypeScale';
 import type { ClientInvoiceDetail } from '@/lib/firebase/payments';
-import { downloadSaleVoucherPdf, openSaleVoucherPdf } from '@/lib/firebase/sales/getSaleVoucherPdf';
+import { downloadInvoicePdf, openInvoicePdf } from '@/lib/firebase/payments';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
 type InvoiceDetailCardProps = {
   invoice: ClientInvoiceDetail;
+  /** True while React Query is refetching a missing PDF. */
+  isRefreshingPdf?: boolean;
+  onRefreshPdf?: () => void;
 };
 
 type FieldValueWeight = 'regular' | 'medium' | 'semibold';
@@ -66,22 +69,31 @@ function Field({
   );
 }
 
-/** CRM has no dedicated invoice PDF — use confirmation/voucher doc when present. */
-function documentUrl(invoice: ClientInvoiceDetail): string | null {
-  const voucher = invoice.voucherUrl?.trim();
-  return voucher || null;
-}
-
-export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
+export function InvoiceDetailCard({
+  invoice,
+  isRefreshingPdf = false,
+  onRefreshPdf,
+}: InvoiceDetailCardProps) {
   const { width } = useWindowDimensions();
   const layout = useMemo(() => layoutForWidth(width), [width]);
   const type = useMemo(() => paymentsTypeScaleForWidth(width), [width]);
   const [busy, setBusy] = useState<'view' | 'share' | 'download' | null>(null);
-  const docUrl = documentUrl(invoice);
-  const fileLabel = invoice.invoiceNumber || 'invoice';
 
-  const ensureDoc = (): string | null => {
-    if (docUrl) return docUrl;
+  const pdfUrl = invoice.pdfUrl?.trim() || null;
+  const preparing = Boolean(invoice.invoiceId) && !pdfUrl;
+  const fileLabel =
+    invoice.invoicePdfFileName?.replace(/\.pdf$/i, '') || invoice.invoiceNumber || 'invoice';
+
+  const ensurePdf = (): string | null => {
+    if (pdfUrl) return pdfUrl;
+    if (preparing) {
+      Alert.alert(
+        'Preparing invoice',
+        'Your invoice PDF is being generated. Please try again in a moment.',
+      );
+      onRefreshPdf?.();
+      return null;
+    }
     Alert.alert(
       'Invoice PDF',
       'This invoice PDF isn’t available yet. Please contact your travel director.',
@@ -90,22 +102,22 @@ export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
   };
 
   const onView = async () => {
-    const url = ensureDoc();
+    const url = ensurePdf();
     if (!url) return;
     setBusy('view');
     try {
-      await openSaleVoucherPdf(url, fileLabel);
+      await openInvoicePdf(url, fileLabel);
     } finally {
       setBusy(null);
     }
   };
 
   const onShareOrDownload = async (mode: 'share' | 'download') => {
-    const url = ensureDoc();
+    const url = ensurePdf();
     if (!url) return;
     setBusy(mode);
     try {
-      await downloadSaleVoucherPdf(url, fileLabel);
+      await downloadInvoicePdf(url, fileLabel);
     } finally {
       setBusy(null);
     }
@@ -229,10 +241,29 @@ export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
         ) : null}
       </View>
 
+      {preparing ? (
+        <View style={styles.preparingBanner}>
+          <Feather name="clock" size={15} color={colors.forest} />
+          <Text style={styles.preparingText}>
+            {isRefreshingPdf ? 'Checking for invoice PDF…' : 'Preparing invoice…'}
+          </Text>
+          {onRefreshPdf ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Refresh invoice PDF"
+              onPress={onRefreshPdf}
+              hitSlop={8}
+            >
+              <Text style={styles.preparingRefresh}>Refresh</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
       <View style={styles.actions}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="View invoice PDF"
+          accessibilityLabel="View Invoice PDF"
           disabled={busy !== null}
           onPress={() => {
             void onView();
@@ -240,6 +271,7 @@ export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
           style={({ pressed }) => [
             styles.primaryBtn,
             (pressed || busy === 'view') && styles.pressed,
+            preparing && styles.btnMuted,
           ]}
         >
           <Feather name="file-text" size={17} color={colors.primaryForeground} />
@@ -252,14 +284,14 @@ export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
               },
             ]}
           >
-            {busy === 'view' ? 'Opening…' : 'View invoice PDF'}
+            {busy === 'view' ? 'Opening…' : preparing ? 'Preparing Invoice…' : 'View Invoice PDF'}
           </Text>
         </Pressable>
 
         <View style={styles.secondaryRow}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Share invoice"
+            accessibilityLabel="Share Invoice"
             disabled={busy !== null}
             onPress={() => {
               void onShareOrDownload('share');
@@ -267,6 +299,7 @@ export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
             style={({ pressed }) => [
               styles.secondaryBtn,
               (pressed || busy === 'share') && styles.pressed,
+              preparing && styles.btnMuted,
             ]}
           >
             <Feather name="share" size={15} color={colors.forest} />
@@ -285,7 +318,7 @@ export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Download invoice"
+            accessibilityLabel="Download Invoice"
             disabled={busy !== null}
             onPress={() => {
               void onShareOrDownload('download');
@@ -293,6 +326,7 @@ export function InvoiceDetailCard({ invoice }: InvoiceDetailCardProps) {
             style={({ pressed }) => [
               styles.secondaryBtn,
               (pressed || busy === 'download') && styles.pressed,
+              preparing && styles.btnMuted,
             ]}
           >
             <Feather name="download" size={15} color={colors.forest} />
@@ -393,6 +427,28 @@ const styles = StyleSheet.create({
     color: colors.forest,
     textAlign: 'right',
   },
+  preparingBanner: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#EAE3D5',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  preparingText: {
+    flex: 1,
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 13,
+    color: colors.forest,
+  },
+  preparingRefresh: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 13,
+    color: colors.forest,
+    textDecorationLine: 'underline',
+  },
   actions: {
     width: '100%',
     gap: 12,
@@ -434,6 +490,9 @@ const styles = StyleSheet.create({
   secondaryLabel: {
     fontFamily: fontFamily.manrope.medium,
     color: colors.forest,
+  },
+  btnMuted: {
+    opacity: 0.72,
   },
   pressed: {
     opacity: 0.75,

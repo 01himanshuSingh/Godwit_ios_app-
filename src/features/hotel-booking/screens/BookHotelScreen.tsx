@@ -1,13 +1,10 @@
 import Feather from '@expo/vector-icons/Feather';
-import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { addDays, differenceInCalendarDays, format } from 'date-fns';
 import { useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -26,6 +23,12 @@ import {
 import { useLinkedTravellers } from '@/features/hotel-booking/hooks/useLinkedTravellers';
 import { homeContentInset } from '@/features/home/layout/homeContentInset';
 import { requestMainTab } from '@/features/home/tabBar/mainTabSelection';
+import { DateRangeSheet } from '@/features/requests/wizard/sheets/DateRangeSheet';
+import {
+  fetchPlaceSuggestions,
+  isPlacesApiConfigured,
+  type PlaceSuggestion,
+} from '@/lib/places/googlePlacesAutocomplete';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -45,8 +48,6 @@ const MAX_ROOMS = 8;
 const MIN_ADULTS = 1;
 const MAX_ADULTS = 8;
 
-type ActiveDateField = 'checkIn' | 'checkOut' | null;
-
 export function BookHotelScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
@@ -55,15 +56,19 @@ export function BookHotelScreen() {
 
   const [destination, setDestination] = useState('Miami, Florida');
   const [destinationFocused, setDestinationFocused] = useState(false);
+  const [placeSuggestions, setPlaceSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [placesLoading, setPlacesLoading] = useState(false);
 
   const [checkIn, setCheckIn] = useState<Date>(() => addDays(new Date(), 30));
   const [checkOut, setCheckOut] = useState<Date>(() => addDays(new Date(), 32));
-  const [activeDateField, setActiveDateField] = useState<ActiveDateField>(null);
+  const [datesOpen, setDatesOpen] = useState(false);
 
   const [rooms, setRooms] = useState(1);
   const [adultsByRoom, setAdultsByRoom] = useState<number[]>([1]);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+
+  const placesConfigured = useMemo(() => isPlacesApiConfigured(), []);
 
   const travellersQuery = useLinkedTravellers();
   const linkedTravellers = travellersQuery.travellers;
@@ -97,15 +102,57 @@ export function BookHotelScreen() {
   })();
   const safeRooms = safeAdultsByRoom.length;
   const totalAdults = safeAdultsByRoom.reduce((sum, count) => sum + count, 0);
+  const canAddRoom = safeRooms < maxRooms && totalAdults < maxGuests && maxGuests >= 1;
 
   const destinationQuery = destination.trim().toLowerCase();
-  const filteredDestinations = POPULAR_DESTINATIONS.filter((item) =>
-    destinationQuery ? item.toLowerCase().includes(destinationQuery) : true,
+  const canFetchPlaces = placesConfigured && destinationFocused && destination.trim().length >= 2;
+  // Derive visibility — avoid sync setState in effect when fetch is disabled.
+  const visiblePlaceSuggestions = useMemo(
+    () => (canFetchPlaces ? placeSuggestions : []),
+    [canFetchPlaces, placeSuggestions],
   );
+  const visiblePlacesLoading = canFetchPlaces && placesLoading;
+  const googleLabels = useMemo(
+    () =>
+      new Set(
+        visiblePlaceSuggestions
+          .map((item) => item.description.trim().toLowerCase())
+          .filter(Boolean),
+      ),
+    [visiblePlaceSuggestions],
+  );
+  const filteredDestinations = POPULAR_DESTINATIONS.filter((item) => {
+    if (googleLabels.has(item.toLowerCase())) return false;
+    return destinationQuery ? item.toLowerCase().includes(destinationQuery) : true;
+  });
   const showDestinationSuggestions = destinationFocused;
-  const exactDestinationMatch = POPULAR_DESTINATIONS.some(
-    (item) => item.toLowerCase() === destinationQuery,
-  );
+  const exactDestinationMatch =
+    POPULAR_DESTINATIONS.some((item) => item.toLowerCase() === destinationQuery) ||
+    visiblePlaceSuggestions.some(
+      (item) => item.description.trim().toLowerCase() === destinationQuery,
+    );
+
+  useEffect(() => {
+    if (!canFetchPlaces) return;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setPlacesLoading(true);
+      void fetchPlaceSuggestions(destination.trim(), {
+        signal: controller.signal,
+        type: 'cities',
+      }).then((result) => {
+        if (controller.signal.aborted) return;
+        setPlaceSuggestions(result.suggestions);
+        setPlacesLoading(false);
+      });
+    }, 350);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [canFetchPlaces, destination]);
 
   const handleRoomsChange = useCallback(
     (delta: number) => {
@@ -156,26 +203,11 @@ export function BookHotelScreen() {
     [maxGuests, safeAdultsByRoom],
   );
 
-  const handleDateChange = useCallback(
-    (event: DateTimePickerEvent, selectedDate?: Date) => {
-      if (Platform.OS === 'android') {
-        setActiveDateField(null);
-      }
-      if (event.type === 'dismissed' || !selectedDate) {
-        return;
-      }
-      if (activeDateField === 'checkIn') {
-        setCheckIn(selectedDate);
-        if (differenceInCalendarDays(checkOut, selectedDate) < 1) {
-          setCheckOut(addDays(selectedDate, 1));
-        }
-      } else if (activeDateField === 'checkOut') {
-        const minCheckOut = addDays(checkIn, 1);
-        setCheckOut(selectedDate < minCheckOut ? minCheckOut : selectedDate);
-      }
-    },
-    [activeDateField, checkIn, checkOut],
-  );
+  const openDatesPicker = useCallback(() => {
+    setDestinationFocused(false);
+    Keyboard.dismiss();
+    setDatesOpen(true);
+  }, []);
 
   const handleSelectDestination = useCallback((value: string) => {
     const trimmed = value.trim();
@@ -259,375 +291,399 @@ export function BookHotelScreen() {
   ]);
 
   return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={[styles.scrollContent, { paddingHorizontal: inset }]}
-      showsVerticalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-    >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Go Back"
-        onPress={() => router.back()}
-        style={styles.backPressable}
+    <>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[styles.scrollContent, { paddingHorizontal: inset }]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.backRow}>
-          <Feather name="chevron-left" size={18} color={colors.forest} />
-          <Text style={styles.backLabel}>Back</Text>
-        </View>
-      </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Go Back"
+          onPress={() => router.back()}
+          style={styles.backPressable}
+        >
+          <View style={styles.backRow}>
+            <Feather name="chevron-left" size={18} color={colors.forest} />
+            <Text style={styles.backLabel}>Back</Text>
+          </View>
+        </Pressable>
 
-      <View style={styles.headerBlock}>
-        <View style={styles.titleRow}>
-          <Text style={styles.title}>Find a hotel</Text>
-          <View style={styles.memberBadge}>
-            <Text style={styles.memberBadgeText}>Member</Text>
+        <View style={styles.headerBlock}>
+          <View style={styles.titleRow}>
+            <Text style={styles.title}>Find a hotel</Text>
+            <View style={styles.memberBadge}>
+              <Text style={styles.memberBadgeText}>Member</Text>
+            </View>
           </View>
-        </View>
-        <Text style={styles.subtitle}>Search stays for your next journey.</Text>
-      </View>
-
-      <View style={styles.card}>
-        {/* Destination — inline typeahead (no modal) */}
-        <View style={styles.destinationSection}>
-          <View style={styles.destinationIconWell}>
-            <Feather name="map-pin" size={17} color={colors.forest} />
-          </View>
-          <View style={styles.destinationTextCol}>
-            <Text style={styles.sectionLabel}>DESTINATION</Text>
-            <TextInput
-              value={destination}
-              onChangeText={(text) => {
-                setDestination(text);
-                setDestinationFocused(true);
-              }}
-              onFocus={() => setDestinationFocused(true)}
-              onBlur={() => {
-                // Delay so suggestion Pressable can register the tap first.
-                setTimeout(() => setDestinationFocused(false), 120);
-              }}
-              placeholder="City, region, or hotel"
-              placeholderTextColor={colors.muted}
-              style={styles.destinationInput}
-              autoCapitalize="words"
-              autoCorrect={false}
-              returnKeyType="search"
-              accessibilityLabel="Destination search"
-            />
-          </View>
-          {destination.length > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Clear Destination"
-              onPress={handleClearDestination}
-              hitSlop={8}
-            >
-              <View style={styles.clearButton}>
-                <Feather name="x" size={14} color={colors.muted} />
-              </View>
-            </Pressable>
-          ) : (
-            <Feather name="search" size={16} color={colors.muted} />
-          )}
+          <Text style={styles.subtitle}>Search stays for your next journey.</Text>
         </View>
 
-        {showDestinationSuggestions ? (
-          <View style={styles.suggestionsPanel}>
-            <Text style={styles.suggestionsHeading}>
-              {destinationQuery ? 'Matching destinations' : 'Popular destinations'}
-            </Text>
-
-            {destinationQuery && !exactDestinationMatch ? (
+        <View style={styles.card}>
+          {/* Destination — inline typeahead (no modal) */}
+          <View style={styles.destinationSection}>
+            <View style={styles.destinationIconWell}>
+              <Feather name="map-pin" size={17} color={colors.forest} />
+            </View>
+            <View style={styles.destinationTextCol}>
+              <Text style={styles.sectionLabel}>DESTINATION</Text>
+              <TextInput
+                value={destination}
+                onChangeText={(text) => {
+                  setDestination(text);
+                  setDestinationFocused(true);
+                }}
+                onFocus={() => setDestinationFocused(true)}
+                onBlur={() => {
+                  // Delay so suggestion Pressable can register the tap first.
+                  setTimeout(() => setDestinationFocused(false), 120);
+                }}
+                placeholder="City, region, or hotel"
+                placeholderTextColor={colors.muted}
+                style={styles.destinationInput}
+                autoCapitalize="words"
+                autoCorrect={false}
+                returnKeyType="search"
+                accessibilityLabel="Destination search"
+              />
+            </View>
+            {destination.length > 0 ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Use ${destination.trim()}`}
-                onPress={() => handleSelectDestination(destination)}
+                accessibilityLabel="Clear Destination"
+                onPress={handleClearDestination}
+                hitSlop={8}
               >
-                <View style={styles.suggestionRow}>
-                  <View style={styles.suggestionIcon}>
-                    <Feather name="search" size={14} color={colors.forest} />
-                  </View>
-                  <View style={styles.suggestionTextCol}>
-                    <Text style={styles.suggestionTitle} numberOfLines={1}>
-                      {`Search "${destination.trim()}"`}
-                    </Text>
-                    <Text style={styles.suggestionSubtitle}>Use this destination</Text>
-                  </View>
+                <View style={styles.clearButton}>
+                  <Feather name="x" size={14} color={colors.muted} />
                 </View>
               </Pressable>
-            ) : null}
+            ) : (
+              <Feather name="search" size={16} color={colors.muted} />
+            )}
+          </View>
 
-            {filteredDestinations.map((item) => {
-              const selected = item.toLowerCase() === destinationQuery;
-              return (
+          {showDestinationSuggestions ? (
+            <View style={styles.suggestionsPanel}>
+              <View style={styles.suggestionsHeadingRow}>
+                <Text style={styles.suggestionsHeading}>
+                  {destinationQuery ? 'Matching destinations' : 'Popular destinations'}
+                </Text>
+                {visiblePlacesLoading ? (
+                  <ActivityIndicator size="small" color={colors.forest} />
+                ) : null}
+              </View>
+
+              {destinationQuery && !exactDestinationMatch ? (
                 <Pressable
-                  key={item}
                   accessibilityRole="button"
-                  accessibilityLabel={item}
-                  onPress={() => handleSelectDestination(item)}
+                  accessibilityLabel={`Use ${destination.trim()}`}
+                  onPress={() => handleSelectDestination(destination)}
                 >
-                  <View style={[styles.suggestionRow, selected && styles.suggestionRowSelected]}>
+                  <View style={styles.suggestionRow}>
                     <View style={styles.suggestionIcon}>
-                      <Feather name="map-pin" size={14} color={colors.forest} />
+                      <Feather name="search" size={14} color={colors.forest} />
                     </View>
                     <View style={styles.suggestionTextCol}>
-                      <Text
-                        style={[styles.suggestionTitle, selected && styles.suggestionTitleSelected]}
-                        numberOfLines={1}
-                      >
-                        {item}
+                      <Text style={styles.suggestionTitle} numberOfLines={1}>
+                        {`Search "${destination.trim()}"`}
                       </Text>
-                      <Text style={styles.suggestionSubtitle}>Popular destination</Text>
+                      <Text style={styles.suggestionSubtitle}>Use this destination</Text>
                     </View>
-                    {selected ? <Feather name="check" size={16} color={colors.forest} /> : null}
                   </View>
                 </Pressable>
+              ) : null}
+
+              {visiblePlaceSuggestions.map((place) => {
+                const label = place.description.trim();
+                const selected = label.toLowerCase() === destinationQuery;
+                return (
+                  <Pressable
+                    key={place.placeId}
+                    accessibilityRole="button"
+                    accessibilityLabel={label}
+                    onPress={() => handleSelectDestination(label)}
+                  >
+                    <View style={[styles.suggestionRow, selected && styles.suggestionRowSelected]}>
+                      <View style={styles.suggestionIcon}>
+                        <Feather name="map-pin" size={14} color={colors.forest} />
+                      </View>
+                      <View style={styles.suggestionTextCol}>
+                        <Text
+                          style={[
+                            styles.suggestionTitle,
+                            selected && styles.suggestionTitleSelected,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {place.mainText || label}
+                        </Text>
+                        <Text style={styles.suggestionSubtitle} numberOfLines={1}>
+                          {place.secondaryText || 'Suggested destination'}
+                        </Text>
+                      </View>
+                      {selected ? <Feather name="check" size={16} color={colors.forest} /> : null}
+                    </View>
+                  </Pressable>
+                );
+              })}
+
+              {filteredDestinations.map((item) => {
+                const selected = item.toLowerCase() === destinationQuery;
+                return (
+                  <Pressable
+                    key={item}
+                    accessibilityRole="button"
+                    accessibilityLabel={item}
+                    onPress={() => handleSelectDestination(item)}
+                  >
+                    <View style={[styles.suggestionRow, selected && styles.suggestionRowSelected]}>
+                      <View style={styles.suggestionIcon}>
+                        <Feather name="map-pin" size={14} color={colors.forest} />
+                      </View>
+                      <View style={styles.suggestionTextCol}>
+                        <Text
+                          style={[
+                            styles.suggestionTitle,
+                            selected && styles.suggestionTitleSelected,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {item}
+                        </Text>
+                        <Text style={styles.suggestionSubtitle}>Popular destination</Text>
+                      </View>
+                      {selected ? <Feather name="check" size={16} color={colors.forest} /> : null}
+                    </View>
+                  </Pressable>
+                );
+              })}
+
+              {destinationQuery &&
+              !visiblePlacesLoading &&
+              visiblePlaceSuggestions.length === 0 &&
+              filteredDestinations.length === 0 ? (
+                <Text style={styles.suggestionsEmpty}>No matches found. You can still search.</Text>
+              ) : null}
+            </View>
+          ) : null}
+
+          <View style={styles.divider} />
+
+          {/* Check-in / Check-out — one Godwit DateRangeSheet */}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Stay dates: check-in ${format(checkIn, 'd MMM yyyy')}, check-out ${format(checkOut, 'd MMM yyyy')}`}
+            onPress={openDatesPicker}
+            style={styles.datesSection}
+          >
+            <View style={styles.datesRow}>
+              <View style={[styles.dateCol, styles.dateColLeft]}>
+                <Text style={styles.sectionLabel}>CHECK-IN</Text>
+                <View style={styles.dateValueRow}>
+                  <Feather name="calendar" size={15} color={colors.forest} />
+                  <Text
+                    style={[styles.dateValue, isCompact && styles.dateValueCompact]}
+                    numberOfLines={1}
+                  >
+                    {format(checkIn, 'd MMM yyyy')}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={[styles.dateCol, styles.dateColRight]}>
+                <Text style={styles.sectionLabel}>CHECK-OUT</Text>
+                <View style={styles.dateValueRow}>
+                  <Feather name="calendar" size={15} color={colors.forest} />
+                  <Text
+                    style={[styles.dateValue, isCompact && styles.dateValueCompact]}
+                    numberOfLines={1}
+                  >
+                    {format(checkOut, 'd MMM yyyy')}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            <Text style={styles.nightsText}>
+              {nights} {nights === 1 ? 'night' : 'nights'}
+            </Text>
+          </Pressable>
+
+          <View style={styles.divider} />
+
+          {/* Rooms and Guests — Booking.com-style: one card per room + Add room */}
+          <View style={styles.guestsSection}>
+            <Text style={[styles.sectionLabel, styles.guestsHeading]}>ROOMS AND GUESTS</Text>
+            <Text style={styles.guestsSummary}>
+              {safeRooms} {safeRooms === 1 ? 'room' : 'rooms'} · {totalAdults}{' '}
+              {totalAdults === 1 ? 'guest' : 'guests'}
+            </Text>
+            <Text style={styles.travellerHint}>
+              {travellersLoading
+                ? 'Checking linked travellers…'
+                : maxGuests > 0
+                  ? `${maxGuests} linked traveller${maxGuests === 1 ? '' : 's'} available`
+                  : 'No linked travellers yet. Add travellers before searching.'}
+            </Text>
+
+            {safeAdultsByRoom.map((adultCount, index) => {
+              const canRemoveRoom = safeRooms > MIN_ROOMS && maxGuests >= 1;
+              const canDecreaseAdults = adultCount > MIN_ADULTS && maxGuests >= 1;
+              const canIncreaseAdults =
+                adultCount < MAX_ADULTS && totalAdults < maxGuests && maxGuests >= 1;
+
+              return (
+                <View key={`room-${index + 1}`} style={styles.roomCard}>
+                  <View style={styles.roomCardHeader}>
+                    <Text style={styles.roomCardTitle}>Room {index + 1}</Text>
+                    {canRemoveRoom ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove Room ${index + 1}`}
+                        onPress={() => {
+                          // Drop this room by shrinking from the end until count matches,
+                          // then rebuild adults excluding this index.
+                          const nextAdults = safeAdultsByRoom.filter((_, i) => i !== index);
+                          if (nextAdults.length < MIN_ROOMS) return;
+                          setRooms(nextAdults.length);
+                          setAdultsByRoom(nextAdults);
+                        }}
+                        hitSlop={8}
+                      >
+                        <Text style={styles.roomRemoveText}>Remove</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  <View style={styles.roomGuestRow}>
+                    <View style={styles.roomGuestCopy}>
+                      <Text style={styles.stepperLabel}>Adults</Text>
+                      <Text style={styles.roomGuestHint}>Ages 18+</Text>
+                    </View>
+                    <View style={styles.stepperControls}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Decrease adults for Room ${index + 1}`}
+                        disabled={!canDecreaseAdults}
+                        onPress={() => handleAdultsChange(index, -1)}
+                      >
+                        <View
+                          style={[
+                            styles.stepperButton,
+                            !canDecreaseAdults && styles.stepperDisabled,
+                          ]}
+                        >
+                          <Feather name="minus" size={15} color={colors.forest} />
+                        </View>
+                      </Pressable>
+                      <Text style={styles.stepperCount}>{adultCount}</Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Increase adults for Room ${index + 1}`}
+                        disabled={!canIncreaseAdults}
+                        onPress={() => handleAdultsChange(index, 1)}
+                      >
+                        <View
+                          style={[
+                            styles.stepperButton,
+                            !canIncreaseAdults && styles.stepperDisabled,
+                          ]}
+                        >
+                          <Feather name="plus" size={15} color={colors.forest} />
+                        </View>
+                      </Pressable>
+                    </View>
+                  </View>
+                </View>
               );
             })}
 
-            {destinationQuery && filteredDestinations.length === 0 ? (
-              <Text style={styles.suggestionsEmpty}>No popular matches. You can still search.</Text>
-            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Add another room"
+              disabled={!canAddRoom}
+              onPress={() => handleRoomsChange(1)}
+              style={styles.addRoomPressable}
+            >
+              <View style={[styles.addRoomButton, !canAddRoom && styles.stepperDisabled]}>
+                <Feather name="plus" size={16} color={colors.forest} />
+                <Text style={styles.addRoomText}>Add another room</Text>
+              </View>
+            </Pressable>
+          </View>
+        </View>
+
+        {travellersError ? (
+          <View style={styles.errorBanner}>
+            <Feather name="alert-circle" size={16} color="#8B2635" />
+            <Text style={styles.errorBannerText}>{travellersError}</Text>
+            <Pressable onPress={() => void travellersQuery.refetch()}>
+              <Text style={styles.retryInline}>Retry</Text>
+            </Pressable>
           </View>
         ) : null}
 
-        <View style={styles.divider} />
-
-        {/* Check-in / Check-out */}
-        <View style={styles.datesSection}>
-          <View style={styles.datesRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Check-in date: ${format(checkIn, 'd MMM yyyy')}`}
-              onPress={() => setActiveDateField('checkIn')}
-              style={[styles.dateCol, styles.dateColLeft]}
-            >
-              <Text style={styles.sectionLabel}>CHECK-IN</Text>
-              <View style={styles.dateValueRow}>
-                <Feather name="calendar" size={15} color={colors.forest} />
-                <Text
-                  style={[styles.dateValue, isCompact && styles.dateValueCompact]}
-                  numberOfLines={1}
-                >
-                  {format(checkIn, 'd MMM yyyy')}
-                </Text>
-              </View>
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Check-out date: ${format(checkOut, 'd MMM yyyy')}`}
-              onPress={() => setActiveDateField('checkOut')}
-              style={[styles.dateCol, styles.dateColRight]}
-            >
-              <Text style={styles.sectionLabel}>CHECK-OUT</Text>
-              <View style={styles.dateValueRow}>
-                <Feather name="calendar" size={15} color={colors.forest} />
-                <Text
-                  style={[styles.dateValue, isCompact && styles.dateValueCompact]}
-                  numberOfLines={1}
-                >
-                  {format(checkOut, 'd MMM yyyy')}
-                </Text>
-              </View>
+        {!travellersLoading && maxGuests < 1 ? (
+          <View style={styles.infoBanner}>
+            <Feather name="users" size={16} color={colors.forest} />
+            <Text style={styles.infoBannerText}>
+              Hotel guests must be linked travellers for this client.
+            </Text>
+            <Pressable onPress={openTravellersProfile}>
+              <Text style={styles.retryInline}>Add Travellers</Text>
             </Pressable>
           </View>
+        ) : null}
 
-          <Text style={styles.nightsText}>
-            {nights} {nights === 1 ? 'night' : 'nights'}
-          </Text>
-        </View>
-
-        <View style={styles.divider} />
-
-        {/* Rooms and Guests */}
-        <View style={styles.guestsSection}>
-          <Text style={[styles.sectionLabel, styles.guestsHeading]}>ROOMS AND GUESTS</Text>
-          <Text style={styles.travellerHint}>
-            {travellersLoading
-              ? 'Checking linked travellers…'
-              : maxGuests > 0
-                ? `${maxGuests} linked traveller${maxGuests === 1 ? '' : 's'} available · ${totalAdults} selected`
-                : 'No linked travellers yet. Add travellers before searching.'}
-          </Text>
-
-          <View style={styles.stepperRow}>
-            <Text style={styles.stepperLabel}>Rooms</Text>
-            <View style={styles.stepperControls}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Decrease rooms"
-                disabled={safeRooms <= MIN_ROOMS || maxGuests < 1}
-                onPress={() => handleRoomsChange(-1)}
-              >
-                <View
-                  style={[
-                    styles.stepperButton,
-                    (safeRooms <= MIN_ROOMS || maxGuests < 1) && styles.stepperDisabled,
-                  ]}
-                >
-                  <Feather name="minus" size={15} color={colors.forest} />
-                </View>
-              </Pressable>
-              <Text style={styles.stepperCount}>{safeRooms}</Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Increase rooms"
-                disabled={safeRooms >= maxRooms || totalAdults >= maxGuests || maxGuests < 1}
-                onPress={() => handleRoomsChange(1)}
-              >
-                <View
-                  style={[
-                    styles.stepperButton,
-                    (safeRooms >= maxRooms || totalAdults >= maxGuests || maxGuests < 1) &&
-                      styles.stepperDisabled,
-                  ]}
-                >
-                  <Feather name="plus" size={15} color={colors.forest} />
-                </View>
-              </Pressable>
-            </View>
+        {searchError ? (
+          <View style={styles.errorBanner}>
+            <Feather name="alert-circle" size={16} color="#8B2635" />
+            <Text style={styles.errorBannerText}>{searchError}</Text>
           </View>
+        ) : null}
 
-          {safeAdultsByRoom.map((adultCount, index) => (
-            <View key={`room-${index + 1}`}>
-              <View style={styles.rowDivider} />
-              <View style={styles.stepperRow}>
-                <Text style={styles.stepperLabel}>Adults, Room {index + 1}</Text>
-                <View style={styles.stepperControls}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Decrease adults for Room ${index + 1}`}
-                    disabled={adultCount <= MIN_ADULTS || maxGuests < 1}
-                    onPress={() => handleAdultsChange(index, -1)}
-                  >
-                    <View
-                      style={[
-                        styles.stepperButton,
-                        (adultCount <= MIN_ADULTS || maxGuests < 1) && styles.stepperDisabled,
-                      ]}
-                    >
-                      <Feather name="minus" size={15} color={colors.forest} />
-                    </View>
-                  </Pressable>
-                  <Text style={styles.stepperCount}>{adultCount}</Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Increase adults for Room ${index + 1}`}
-                    disabled={adultCount >= MAX_ADULTS || totalAdults >= maxGuests || maxGuests < 1}
-                    onPress={() => handleAdultsChange(index, 1)}
-                  >
-                    <View
-                      style={[
-                        styles.stepperButton,
-                        (adultCount >= MAX_ADULTS || totalAdults >= maxGuests || maxGuests < 1) &&
-                          styles.stepperDisabled,
-                      ]}
-                    >
-                      <Feather name="plus" size={15} color={colors.forest} />
-                    </View>
-                  </Pressable>
-                </View>
-              </View>
-            </View>
-          ))}
-        </View>
-      </View>
-
-      {travellersError ? (
-        <View style={styles.errorBanner}>
-          <Feather name="alert-circle" size={16} color="#8B2635" />
-          <Text style={styles.errorBannerText}>{travellersError}</Text>
-          <Pressable onPress={() => void travellersQuery.refetch()}>
-            <Text style={styles.retryInline}>Retry</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {!travellersLoading && maxGuests < 1 ? (
-        <View style={styles.infoBanner}>
-          <Feather name="users" size={16} color={colors.forest} />
-          <Text style={styles.infoBannerText}>
-            Hotel guests must be linked travellers for this client.
-          </Text>
-          <Pressable onPress={openTravellersProfile}>
-            <Text style={styles.retryInline}>Add Travellers</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {searchError ? (
-        <View style={styles.errorBanner}>
-          <Feather name="alert-circle" size={16} color="#8B2635" />
-          <Text style={styles.errorBannerText}>{searchError}</Text>
-        </View>
-      ) : null}
-
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Search Hotels"
-        disabled={isSearching || travellersLoading || maxGuests < 1}
-        onPress={() => void handleSearchHotels()}
-        style={styles.ctaPressable}
-      >
-        <View
-          style={[
-            styles.ctaButton,
-            (isSearching || travellersLoading || maxGuests < 1) && styles.ctaButtonDisabled,
-          ]}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Search Hotels"
+          disabled={isSearching || travellersLoading || maxGuests < 1}
+          onPress={() => void handleSearchHotels()}
+          style={styles.ctaPressable}
         >
-          {isSearching || travellersLoading ? (
-            <ActivityIndicator size="small" color={colors.sand} />
-          ) : (
-            <Text style={styles.ctaText}>Search Hotels</Text>
-          )}
-        </View>
-      </Pressable>
-
-      {/* Android native DateTimePicker */}
-      {Platform.OS === 'android' && activeDateField !== null ? (
-        <DateTimePicker
-          value={activeDateField === 'checkIn' ? checkIn : checkOut}
-          mode="date"
-          display="default"
-          minimumDate={activeDateField === 'checkIn' ? new Date() : addDays(checkIn, 1)}
-          onChange={handleDateChange}
-        />
-      ) : null}
-
-      {/* iOS DateTimePicker Modal */}
-      {Platform.OS === 'ios' ? (
-        <Modal
-          visible={activeDateField !== null}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setActiveDateField(null)}
-        >
-          <View style={styles.modalBackdrop}>
-            <View style={styles.iosDateSheet}>
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>
-                  {activeDateField === 'checkIn' ? 'Check-in date' : 'Check-out date'}
-                </Text>
-                <Pressable onPress={() => setActiveDateField(null)}>
-                  <Text style={styles.doneButtonText}>Done</Text>
-                </Pressable>
-              </View>
-              {activeDateField !== null ? (
-                <DateTimePicker
-                  value={activeDateField === 'checkIn' ? checkIn : checkOut}
-                  mode="date"
-                  display="inline"
-                  minimumDate={activeDateField === 'checkIn' ? new Date() : addDays(checkIn, 1)}
-                  onChange={handleDateChange}
-                  accentColor={colors.forest}
-                />
-              ) : null}
-            </View>
+          <View
+            style={[
+              styles.ctaButton,
+              (isSearching || travellersLoading || maxGuests < 1) && styles.ctaButtonDisabled,
+            ]}
+          >
+            {isSearching || travellersLoading ? (
+              <ActivityIndicator size="small" color={colors.sand} />
+            ) : (
+              <Text style={styles.ctaText}>Search Hotels</Text>
+            )}
           </View>
-        </Modal>
-      ) : null}
-    </ScrollView>
+        </Pressable>
+      </ScrollView>
+
+      <DateRangeSheet
+        visible={datesOpen}
+        checkIn={checkIn}
+        checkOut={checkOut}
+        title="Select dates"
+        footerHint={null}
+        onClose={() => setDatesOpen(false)}
+        onApply={(nextCheckIn, nextCheckOut) => {
+          setCheckIn(nextCheckIn);
+          if (nextCheckOut) {
+            setCheckOut(nextCheckOut);
+          } else {
+            setCheckOut(addDays(nextCheckIn, 1));
+          }
+          setDatesOpen(false);
+        }}
+      />
+    </>
   );
 }
 
@@ -746,10 +802,17 @@ const styles = StyleSheet.create({
     backgroundColor: '#FBFAF8',
     paddingBottom: 6,
   },
-  suggestionsHeading: {
+  suggestionsHeadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 18,
     paddingTop: 12,
     paddingBottom: 4,
+    gap: 8,
+  },
+  suggestionsHeading: {
+    flex: 1,
     fontFamily: fontFamily.manrope.semibold,
     fontSize: 11,
     letterSpacing: 0.6,
@@ -846,26 +909,68 @@ const styles = StyleSheet.create({
   guestsSection: {
     paddingHorizontal: 18,
     paddingTop: 18,
-    paddingBottom: 14,
+    paddingBottom: 16,
   },
   guestsHeading: {
-    marginBottom: 8,
+    marginBottom: 6,
+  },
+  guestsSummary: {
+    marginBottom: 4,
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 16,
+    color: colors.forest,
   },
   travellerHint: {
-    marginBottom: 10,
+    marginBottom: 14,
     fontFamily: fontFamily.manrope.regular,
     fontSize: 12,
     lineHeight: 17,
     color: colors.muted,
   },
-  stepperRow: {
+  roomCard: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 14,
+    backgroundColor: '#FBFAF8',
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 10,
+    marginBottom: 10,
+  },
+  roomCardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 10,
+    marginBottom: 8,
+  },
+  roomCardTitle: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 14,
+    color: colors.forest,
+  },
+  roomRemoveText: {
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 13,
+    color: colors.muted,
+  },
+  roomGuestRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+  },
+  roomGuestCopy: {
+    flex: 1,
+    paddingRight: 12,
+    gap: 2,
+  },
+  roomGuestHint: {
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 12,
+    color: colors.muted,
   },
   stepperLabel: {
-    fontFamily: fontFamily.manrope.regular,
+    fontFamily: fontFamily.manrope.medium,
     fontSize: 15,
     color: colors.forest,
   },
@@ -894,10 +999,26 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: colors.forest,
   },
-  rowDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.border,
-    marginVertical: 4,
+  addRoomPressable: {
+    marginTop: 2,
+  },
+  addRoomButton: {
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderStyle: 'dashed',
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+  },
+  addRoomText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 14,
+    color: colors.forest,
   },
   errorBanner: {
     marginTop: 16,
@@ -962,34 +1083,5 @@ const styles = StyleSheet.create({
     fontSize: 15,
     letterSpacing: 0.2,
     color: colors.sand,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(27, 41, 21, 0.38)',
-    justifyContent: 'flex-end',
-  },
-  iosDateSheet: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 28,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  modalTitle: {
-    fontFamily: fontFamily.manrope.semibold,
-    fontSize: 16,
-    color: colors.forest,
-  },
-  doneButtonText: {
-    fontFamily: fontFamily.manrope.semibold,
-    fontSize: 15,
-    color: colors.forest,
   },
 });

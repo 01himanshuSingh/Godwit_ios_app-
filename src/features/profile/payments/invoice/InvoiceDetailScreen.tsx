@@ -40,6 +40,12 @@ export function InvoiceDetailScreen({ saleId }: InvoiceDetailScreenProps) {
     queryFn: () => getClientInvoiceSafe(adminId, clientId, sid),
     enabled: ready,
     retry: 2,
+    // Soft-poll while Cloud worker is still stamping invoicePdfUrl.
+    refetchInterval: (query) => {
+      const inv = query.state.data?.invoice;
+      if (inv?.invoiceId && !inv.pdfUrl?.trim()) return 4000;
+      return false;
+    },
   });
 
   const invoice = invoiceQuery.data?.invoice ?? null;
@@ -119,7 +125,13 @@ export function InvoiceDetailScreen({ saleId }: InvoiceDetailScreenProps) {
         />
       ) : null}
 
-      {!exception && invoice ? <InvoiceDetailCard invoice={invoice} /> : null}
+      {!exception && invoice ? (
+        <InvoiceDetailCard
+          invoice={invoice}
+          isRefreshingPdf={invoiceQuery.isFetching && Boolean(invoice.invoiceId && !invoice.pdfUrl)}
+          onRefreshPdf={() => void invoiceQuery.refetch()}
+        />
+      ) : null}
     </ProfileSectionShell>
   );
 }

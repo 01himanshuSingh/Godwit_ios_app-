@@ -102,6 +102,9 @@ export {
 
 export { getClientInvoice, getClientInvoiceSafe } from './getClientInvoice';
 
+export type { InvoicePdfDoc } from './getInvoicePdf';
+export { getInvoicePdf, openInvoicePdf, downloadInvoicePdf } from './getInvoicePdf';
+
 export type {
   PaymentReceivedStatus,
   PaymentReceivedItem,

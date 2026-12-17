@@ -22,7 +22,7 @@ export type ClientInvoiceItem = {
   documentPath: string;
 };
 
-/** Firestore cursor over sales (documentId order). */
+/** Firestore cursor over sales (saleMadeOn desc + startAfter). */
 export type InvoicesPageCursor = QueryDocumentSnapshot | null;
 
 export type ClientInvoicesPage = {

@@ -1,3 +1,5 @@
+import * as Crypto from 'expo-crypto';
+
 import { callFn } from '@/lib/firebase/functions';
 
 import type { HotelHolderContact } from './hotelBooking';
@@ -69,6 +71,15 @@ export interface HotelOrderRefundSummary {
   reason?: string | null;
 }
 
+/** CRM snapshot returned on confirmed hotel orders (when CF presents it). */
+export interface HotelOrderCrmSummary {
+  syncStatus?: string | null;
+  saleId?: string | null;
+  invoiceId?: string | null;
+  saleCode?: string | null;
+  voucherStatus?: string | null;
+}
+
 export interface HotelOrderStatusResponse {
   requestId?: string;
   orderId: string;
@@ -99,6 +110,10 @@ export interface HotelOrderStatusResponse {
   total?: string | number | null;
   currency?: string | null;
   refund?: HotelOrderRefundSummary | null;
+  /** Instant Sale id when already known on the order. */
+  saleId?: string | null;
+  /** CRM sync / Instant Sale linkage (saleId → sales/{saleId}.confirmationDoc). */
+  crm?: HotelOrderCrmSummary | null;
   updatedAt?: string | null;
   message?: string | null;
 }
@@ -130,6 +145,24 @@ export function hotelConfirmationNumber(
   if (nested) return nested;
   const topLevel = order?.confirmationNumber?.trim();
   return topLevel || null;
+}
+
+/**
+ * Instant Sale id for voucher PDF (`sales/{saleId}.confirmationDoc`).
+ * Prefer `crm.saleId` / `saleId`; else deterministic `app_hot_{sha256(orderId)[0..20]}`
+ * matching hotel-payment CRM sync.
+ */
+export async function resolveHotelOrderSaleId(
+  order: Pick<HotelOrderStatusResponse, 'orderId' | 'saleId' | 'crm'> | null | undefined,
+): Promise<string | null> {
+  const fromCrm = order?.crm?.saleId?.trim() || order?.saleId?.trim() || '';
+  if (fromCrm) return fromCrm;
+
+  const orderId = order?.orderId?.trim() || '';
+  if (!orderId) return null;
+
+  const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, orderId);
+  return `app_hot_${digest.slice(0, 20)}`;
 }
 
 export function isHotelBookingConfirmed(

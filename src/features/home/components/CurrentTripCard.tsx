@@ -223,12 +223,12 @@ export function CurrentTripCard({ card, onViewTrip }: CurrentTripCardProps) {
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="View trip"
+            accessibilityLabel="View Trip"
             onPress={() => onViewTrip?.(card.primarySaleId, card.saleIds)}
             style={styles.pressable}
           >
             <View style={styles.viewTripBtn}>
-              <Text style={styles.viewTripLabel}>View trip</Text>
+              <Text style={styles.viewTripLabel}>View Trip</Text>
               <Feather name="arrow-right" size={16} color={colors.primaryForeground} />
             </View>
           </Pressable>

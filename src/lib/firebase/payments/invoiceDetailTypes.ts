@@ -35,9 +35,16 @@ export type ClientInvoiceDetail = {
   status: 'cancelled' | 'sold';
   /** Always null — hide Partially paid badge */
   statusBadge: null;
-  /** No dedicated invoice PDF field in CRM */
-  pdfUrl: null;
-  /** Trip voucher (confirmationDoc) — not an invoice PDF */
+  /**
+   * Invoice PDF HTTPS URL from `admins/{adminId}/invoices/{invoiceId}.invoicePdfUrl`.
+   * Null while worker has not stamped the PDF yet.
+   */
+  pdfUrl: string | null;
+  /** Sale.invoiceId → admins/{adminId}/invoices/{invoiceId} */
+  invoiceId: string | null;
+  /** Optional filename from invoice doc */
+  invoicePdfFileName: string | null;
+  /** Trip voucher (sale.confirmationDoc) — separate from invoice PDF */
   voucherUrl: string | null;
   documentPath: string;
 };
