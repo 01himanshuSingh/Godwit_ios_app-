@@ -1,41 +1,89 @@
 import 'react-native-gesture-handler';
 
-import { Stack, useSegments, type ErrorBoundaryProps } from 'expo-router';
+import { Stack, useRouter, useSegments, type ErrorBoundaryProps } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AuthGate } from '@/auth/components/AuthGate';
 import { AppChromeHeader } from '@/features/home/components/AppChromeHeader';
+import { HomeTabBar } from '@/features/home/components/HomeTabBar';
+import { HomeTabBarVisibilityProvider } from '@/features/home/tabBar/HomeTabBarVisibility';
+import {
+  getActiveMainTab,
+  isMainTabKey,
+  requestMainTab,
+  subscribeMainTabRequest,
+  type MainTabKey,
+} from '@/features/home/tabBar/mainTabSelection';
 import { AppProviders } from '@/providers/AppProviders';
 import { GodwitBootGate } from '@/ui/boot/GodwitBootGate';
 import { colors } from '@/ui/tokens/colors';
 
+function resolveActiveFooterTab(segments: string[], mainTab: MainTabKey): MainTabKey {
+  const first = segments[0];
+  if (!first || first === 'index') return mainTab;
+  if (first === 'trips') return 'trips';
+  if (first === 'profile') return 'profile';
+  if (first === 'requests') return 'requests';
+  if (first === 'messages') return 'messages';
+  if (first === 'book-hotel' || first.startsWith('hotel-')) return 'home';
+  return mainTab;
+}
+
 /**
- * Root shell: GODWIT chrome header on every authenticated surface.
- * Auth routes ((auth)/*) stay full-bleed without the app header.
+ * Root shell: GODWIT chrome header + persistent bottom HomeTabBar on every authenticated surface.
+ * Auth routes ((auth)/*) and full-screen document-viewer stay without app chrome.
  * Cold start: GodwitBootGate overlays bird splash until fonts + session hydrate.
  */
 function RootNavigation() {
+  const router = useRouter();
   const segments = useSegments();
+  const [mainTab, setMainTab] = useState<MainTabKey>(getActiveMainTab);
+
+  useEffect(() => {
+    return subscribeMainTabRequest((next) => {
+      setMainTab(next);
+    });
+  }, []);
+
   const hideChrome = segments[0] === '(auth)' || segments[0] === 'document-viewer';
+  const activeFooterTab = resolveActiveFooterTab(segments, mainTab);
+
+  const handleFooterTabPress = useCallback(
+    (tabKey: string) => {
+      if (!isMainTabKey(tabKey)) return;
+      requestMainTab(tabKey);
+      const onRootIndex = segments.length === 0 || segments[0] === 'index';
+      if (!onRootIndex) {
+        router.replace('/');
+      }
+    },
+    [router, segments],
+  );
 
   return (
     <AuthGate>
-      <View style={styles.root}>
-        {hideChrome ? null : <AppChromeHeader />}
-        <View style={styles.stack}>
-          <Stack screenOptions={{ headerShown: false, contentStyle: styles.stackContent }}>
-            <Stack.Screen
-              name="document-viewer"
-              options={{
-                presentation: 'card',
-                animation: 'slide_from_right',
-                gestureEnabled: true,
-              }}
-            />
-          </Stack>
+      <HomeTabBarVisibilityProvider>
+        <View style={styles.root}>
+          {hideChrome ? null : <AppChromeHeader />}
+          <View style={styles.stack}>
+            <Stack screenOptions={{ headerShown: false, contentStyle: styles.stackContent }}>
+              <Stack.Screen
+                name="document-viewer"
+                options={{
+                  presentation: 'card',
+                  animation: 'slide_from_right',
+                  gestureEnabled: true,
+                }}
+              />
+            </Stack>
+          </View>
+          {hideChrome ? null : (
+            <HomeTabBar activeTab={activeFooterTab} onTabPress={handleFooterTabPress} />
+          )}
         </View>
-      </View>
+      </HomeTabBarVisibilityProvider>
     </AuthGate>
   );
 }

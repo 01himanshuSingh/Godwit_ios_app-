@@ -514,7 +514,7 @@ export function HotelConfirmedScreen() {
         <View style={styles.bottomSpacer} />
       </ScrollView>
 
-      <View style={[styles.footer, { paddingHorizontal: inset }]}>
+      <View style={[styles.footer, { paddingHorizontal: inset, paddingBottom: 24 }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={preparingVoucher ? 'Preparing voucher' : 'Download Voucher (PDF)'}

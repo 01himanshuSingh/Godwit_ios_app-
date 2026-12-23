@@ -12,6 +12,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { setSelectedHotelForDetails } from '@/features/hotel-booking/api/hotelDetails';
 import {
@@ -75,6 +76,7 @@ function HotelCardImage({ uri }: { uri?: string }) {
 export function HotelResultsScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const inset = useMemo(() => homeContentInset(width), [width]);
 
   const [sortBy, setSortBy] = useState<SortOption>('recommended');
@@ -233,7 +235,10 @@ export function HotelResultsScreen() {
         data={displayedHotels}
         keyExtractor={(item, index) => `${item.hotelId || item.id || 'hotel'}-${index}`}
         renderItem={renderHotelCard}
-        contentContainerStyle={[styles.listContent, { paddingHorizontal: inset }]}
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingHorizontal: inset, paddingBottom: insets.bottom + 36 },
+        ]}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={
           <View style={styles.headerBlock}>

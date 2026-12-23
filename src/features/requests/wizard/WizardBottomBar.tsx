@@ -1,7 +1,7 @@
 import Feather from '@expo/vector-icons/Feather';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { HOME_TAB_BAR_CENTER_LIFT } from '@/features/home/components/HomeTabBar';
 import { HOME_TAB_BAR_CLEARANCE } from '@/features/requests/wizard/tabBarClearance';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
@@ -28,12 +28,11 @@ export function WizardBottomBar({
   onPressSummary,
   onPressCta,
 }: WizardBottomBarProps) {
-  const insets = useSafeAreaInsets();
   /**
-   * Full-screen New request: pad for home indicator only.
-   * clearTabBar reserved if a floating tab bar is ever shown again.
+   * Persistent root HomeTabBar sits below and absorbs system bottom inset;
+   * pad enough to clear its protruding center "+" button.
    */
-  const bottomPad = Math.max(insets.bottom, 12);
+  const bottomPad = HOME_TAB_BAR_CENTER_LIFT + 6;
   const tabLift = clearTabBar ? HOME_TAB_BAR_CLEARANCE : 0;
 
   return (

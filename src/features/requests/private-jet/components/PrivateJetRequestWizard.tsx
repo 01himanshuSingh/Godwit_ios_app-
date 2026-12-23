@@ -5,12 +5,14 @@ import { format } from 'date-fns';
 import { useCallback, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 
+import { DateTimeFieldPicker } from '@/features/requests/components/DateTimeFieldPicker';
 import { PRIVATE_JET_TRIP_TYPE_OPTIONS } from '@/features/requests/data/requestInventory';
 import { useSubmitServiceRequest } from '@/features/requests/hooks/useSubmitServiceRequest';
 import {
   mapPrivateJetFormToAppRequest,
   type PrivateJetTripType,
 } from '@/features/requests/private-jet/mapPrivateJetFormToAppRequest';
+import { formatDisplayTime } from '@/features/requests/shared/formDateUtils';
 import { DEFAULT_PARTY_SIZE, ensureMinPartySize } from '@/features/requests/shared/travellerCounts';
 import {
   requireDateOnOrAfterToday,
@@ -67,6 +69,7 @@ export function PrivateJetRequestWizard({ onBack, clearTabBar }: PrivateJetReque
   const [flyingTo, setFlyingTo] = useState('');
   const [toPlaceId, setToPlaceId] = useState<string | null>(null);
   const [departure, setDeparture] = useState<Date | null>(null);
+  const [departureTime, setDepartureTime] = useState<Date | null>(null);
   const [returnDate, setReturnDate] = useState<Date | null>(null);
   const [passengers, setPassengers] = useState(DEFAULT_PARTY_SIZE);
   const [notes, setNotes] = useState('');
@@ -129,13 +132,16 @@ export function PrivateJetRequestWizard({ onBack, clearTabBar }: PrivateJetReque
   const route =
     flyingFrom && flyingTo ? `${flyingFrom} → ${flyingTo}` : flyingFrom || flyingTo || '';
 
+  const departureTimeLabel = useMemo(() => formatDisplayTime(departureTime), [departureTime]);
+
   const scheduleLabel = useMemo(() => {
     if (!departure) return '';
-    if (needsReturn && returnDate) {
-      return `${format(departure, 'd MMM')} – ${format(returnDate, 'd MMM yyyy')}`;
-    }
-    return format(departure, 'EEE, d MMM yyyy');
-  }, [departure, needsReturn, returnDate]);
+    const datePart =
+      needsReturn && returnDate
+        ? `${format(departure, 'd MMM')} – ${format(returnDate, 'd MMM yyyy')}`
+        : format(departure, 'EEE, d MMM yyyy');
+    return departureTimeLabel ? `${datePart} · ${departureTimeLabel}` : datePart;
+  }, [departure, departureTimeLabel, needsReturn, returnDate]);
 
   const summaryPrimary = route || 'Add trip details';
   const summarySecondary = [
@@ -171,6 +177,16 @@ export function PrivateJetRequestWizard({ onBack, clearTabBar }: PrivateJetReque
         value: scheduleLabel,
         icon: 'calendar',
       },
+      ...(departureTimeLabel
+        ? [
+            {
+              id: 'departure-time',
+              label: 'DEPARTURE TIME',
+              value: departureTimeLabel,
+              icon: 'calendar' as const,
+            },
+          ]
+        : []),
       {
         id: 'passengers',
         label: 'PASSENGERS',
@@ -184,7 +200,7 @@ export function PrivateJetRequestWizard({ onBack, clearTabBar }: PrivateJetReque
         icon: 'note',
       },
     ],
-    [chips, flyingFrom, flyingTo, notes, passengers, route, scheduleLabel],
+    [chips, departureTimeLabel, flyingFrom, flyingTo, notes, passengers, route, scheduleLabel],
   );
 
   const completedSections = [
@@ -254,6 +270,7 @@ export function PrivateJetRequestWizard({ onBack, clearTabBar }: PrivateJetReque
         flyingTo,
         toPlaceId,
         departure,
+        departureTime,
         returnDate: needsReturn ? returnDate : null,
         passengers: pax,
         notes: noteParts.join('. '),
@@ -268,6 +285,7 @@ export function PrivateJetRequestWizard({ onBack, clearTabBar }: PrivateJetReque
   }, [
     chips,
     departure,
+    departureTime,
     flyingFrom,
     flyingTo,
     fromPlaceId,
@@ -373,6 +391,21 @@ export function PrivateJetRequestWizard({ onBack, clearTabBar }: PrivateJetReque
                   onPress={() => setDatesOpen(true)}
                 />
               )}
+            </FieldBlock>
+
+            <FieldBlock
+              label="DEPARTURE TIME"
+              tag="OPTIONAL"
+              helper="Preferred local departure time"
+            >
+              <DateTimeFieldPicker
+                label=""
+                value={departureTime}
+                onChange={setDepartureTime}
+                placeholder="Select departure time (e.g. 10:00 AM)"
+                mode="time"
+                accessibilityLabel="Departure time"
+              />
             </FieldBlock>
           </View>
         ) : null}

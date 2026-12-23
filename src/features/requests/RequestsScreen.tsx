@@ -1,10 +1,9 @@
 /**
  * New request — pick a service starting point, then open the matching form.
- * HomeTabBar is suppressed for a full-screen responsive layout.
+ * Persistent root HomeTabBar stays visible below.
  */
 import { useCallback, useState } from 'react';
 
-import { useSuppressHomeTabBar } from '@/features/home/tabBar/HomeTabBarVisibility';
 import { ProfileSectionShell } from '@/features/profile/components/ProfileSectionShell';
 import { AirportVipRequestScreen } from '@/features/requests/airport-vip/AirportVipRequestScreen';
 import { RequestServicesGrid } from '@/features/requests/components/RequestServicesGrid';
@@ -27,7 +26,6 @@ type RequestsScreenProps = {
 };
 
 export function RequestsScreen({ onBack }: RequestsScreenProps) {
-  useSuppressHomeTabBar(true);
   const [activeServiceId, setActiveServiceId] = useState<ActiveRequestFormId | null>(null);
 
   const onSelectService = useCallback((service: RequestService) => {

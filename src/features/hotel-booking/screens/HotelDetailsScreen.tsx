@@ -442,7 +442,7 @@ export function HotelDetailsScreen() {
 
       {/* Sticky Bottom Bar */}
       {!isLoading && !error ? (
-        <View style={[styles.bottomBar, { paddingHorizontal: inset }]}>
+        <View style={[styles.bottomBar, { paddingHorizontal: inset, paddingBottom: 24 }]}>
           <View style={styles.bottomPriceCol}>
             <Text style={styles.bottomFromLabel}>FROM</Text>
             <Text style={styles.bottomPrice}>{fromPrice ?? '—'}</Text>

@@ -369,7 +369,7 @@ export function HotelReviewScreen() {
 
       {/* Sticky Bottom Bar */}
       {quote && !rateUnavailable && !tokenExpired ? (
-        <View style={[styles.bottomBar, { paddingHorizontal: inset }]}>
+        <View style={[styles.bottomBar, { paddingHorizontal: inset, paddingBottom: 24 }]}>
           <View style={styles.bottomTotalRow}>
             <Text style={styles.bottomTotalLabel}>Total</Text>
             <Text style={styles.bottomTotalValue}>{totalFormatted}</Text>

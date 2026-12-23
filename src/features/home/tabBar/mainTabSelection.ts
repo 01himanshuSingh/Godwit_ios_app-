@@ -13,6 +13,7 @@ const VALID: ReadonlySet<string> = new Set(['home', 'trips', 'requests', 'messag
 
 const PERSISTENT: ReadonlySet<string> = new Set(['home', 'trips', 'messages', 'profile']);
 
+let currentTab: MainTabKey = 'home';
 let pendingTab: MainTabKey | null = null;
 const listeners = new Set<(tab: MainTabKey) => void>();
 
@@ -24,8 +25,13 @@ export function isPersistentMainTabKey(value: string): value is PersistentMainTa
   return PERSISTENT.has(value);
 }
 
-/** Ask MainTabScreen to show this tab (call before navigating home). */
+export function getActiveMainTab(): MainTabKey {
+  return currentTab;
+}
+
+/** Ask MainTabScreen (and root footer) to show this tab. */
 export function requestMainTab(tab: MainTabKey): void {
+  currentTab = tab;
   pendingTab = tab;
   for (const listener of listeners) {
     listener(tab);

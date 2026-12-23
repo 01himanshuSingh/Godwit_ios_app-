@@ -343,7 +343,7 @@ export function HotelReserveScreen() {
       </ScrollView>
 
       {quote && guestDetails ? (
-        <View style={[styles.bottomBar, { paddingHorizontal: inset }]}>
+        <View style={[styles.bottomBar, { paddingHorizontal: inset, paddingBottom: 24 }]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Reserve Room"

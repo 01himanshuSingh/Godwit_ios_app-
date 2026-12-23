@@ -11,6 +11,10 @@ export type ClientProfileView = {
   displayName: string;
   /** ACCOUNT email — `contactEmail` / `email`. */
   contactEmail: string | null;
+  /** ACCOUNT phone — `contactPhone` / `phone` / `mobile` / `phoneNumber`. */
+  contactPhone: string | null;
+  /** Optional dial code — `phoneCountryCode` / `mobileCountryCode` / `countryCode`. */
+  phoneCountryCode: string | null;
   /**
    * Hero / Profile eyebrow:
    * surname + " Family" when a last name exists; single given name otherwise.

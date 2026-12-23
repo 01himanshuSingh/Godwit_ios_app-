@@ -13,6 +13,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   getHotelAvailability,
@@ -101,6 +102,7 @@ export function HotelRoomsScreen() {
   const hotelId = typeof params.hotelId === 'string' ? params.hotelId : '';
 
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const inset = useMemo(() => homeContentInset(width), [width]);
 
   const searchSession = getLastHotelSearchSession();
@@ -176,7 +178,10 @@ export function HotelRoomsScreen() {
     <View style={styles.root}>
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={[styles.scrollContent, { paddingHorizontal: inset }]}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingHorizontal: inset, paddingBottom: insets.bottom + 36 },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         <Pressable

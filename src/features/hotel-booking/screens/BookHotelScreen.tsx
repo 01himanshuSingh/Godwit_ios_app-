@@ -13,6 +13,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   resolveDestinationId,
@@ -51,6 +52,7 @@ const MAX_ADULTS = 8;
 export function BookHotelScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const inset = useMemo(() => homeContentInset(width), [width]);
   const isCompact = width < 360;
 
@@ -294,7 +296,10 @@ export function BookHotelScreen() {
     <>
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={[styles.scrollContent, { paddingHorizontal: inset }]}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingHorizontal: inset, paddingBottom: insets.bottom + 36 },
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >

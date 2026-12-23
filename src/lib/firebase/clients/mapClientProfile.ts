@@ -119,6 +119,20 @@ export function mapClientDocToProfileView(
 ): ClientProfileView {
   const displayName = pickFirst(data, ['name', 'fullName', 'clientName']) ?? '';
   const contactEmail = pickFirst(data, ['contactEmail', 'email']);
+  const contactPhone = pickFirst(data, [
+    'contactPhone',
+    'phone',
+    'mobile',
+    'phoneNumber',
+    'telephone',
+    'contactNumber',
+  ]);
+  const phoneCountryCode = pickFirst(data, [
+    'phoneCountryCode',
+    'mobileCountryCode',
+    'countryCode',
+    'dialCode',
+  ]);
   const familyLabel = familyLabelFromClientName(displayName);
   const director = mapDirector(data);
 
@@ -128,6 +142,8 @@ export function mapClientDocToProfileView(
     documentPath: opts.documentPath,
     displayName,
     contactEmail,
+    contactPhone,
+    phoneCountryCode,
     familyLabel,
     accountRole: mapAccountRole(data, familyLabel),
     directorName: director.name,

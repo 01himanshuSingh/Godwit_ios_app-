@@ -11,6 +11,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getSelectedRoomRateForCheckout } from '@/features/hotel-booking/api/hotelAvailability';
 import { getGuestDetailsDraft } from '@/features/hotel-booking/api/hotelBooking';
@@ -76,6 +77,7 @@ function StepRow({ label, state }: { label: string; state: 'done' | 'active' | '
 export function HotelConfirmingScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const inset = homeContentInset(width);
   const params = useLocalSearchParams<{ orderId?: string | string[] }>();
 
@@ -208,7 +210,10 @@ export function HotelConfirmingScreen() {
   return (
     <View style={styles.root}>
       <ScrollView
-        contentContainerStyle={[styles.content, { paddingHorizontal: inset }]}
+        contentContainerStyle={[
+          styles.content,
+          { paddingHorizontal: inset, paddingBottom: insets.bottom + 36 },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         <Text style={styles.title}>

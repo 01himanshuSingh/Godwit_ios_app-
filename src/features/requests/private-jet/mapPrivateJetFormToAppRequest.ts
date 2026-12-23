@@ -6,6 +6,7 @@ import type { AppRequest, AppRequestTraveller } from '@/lib/firebase/enquiries';
 import {
   formatDateRangeLabel,
   formatDisplayDate,
+  formatDisplayTime,
   formatIsoDate,
 } from '@/features/requests/shared/formDateUtils';
 
@@ -18,6 +19,7 @@ export type PrivateJetFormSubmitInput = {
   flyingTo: string;
   toPlaceId?: string | null;
   departure: Date | null;
+  departureTime?: Date | null;
   returnDate: Date | null;
   passengers: number;
   notes: string;
@@ -41,11 +43,14 @@ export function mapPrivateJetFormToAppRequest(input: PrivateJetFormSubmitInput):
   const to = input.flyingTo.trim();
   const route = from && to ? `${from} → ${to}` : from || to;
   const departureIso = formatIsoDate(input.departure);
+  const departureTimeLabel = formatDisplayTime(input.departureTime ?? null);
   const returnIso = formatIsoDate(input.returnDate);
-  const when =
+  const baseWhen =
     input.tripType === 'one_way'
       ? formatDisplayDate(input.departure) || 'Dates to be confirmed'
       : formatDateRangeLabel(input.departure, input.returnDate);
+  const when =
+    departureTimeLabel && input.departure ? `${baseWhen} · ${departureTimeLabel}` : baseWhen;
   const passengers = Math.max(1, Math.floor(input.passengers));
   const passengersLabel = `${passengers} Passenger${passengers === 1 ? '' : 's'}`;
   const tripLabel = tripTypeLabel(input.tripType);
@@ -54,6 +59,7 @@ export function mapPrivateJetFormToAppRequest(input: PrivateJetFormSubmitInput):
     `Trip type: ${tripLabel}`,
     `Passengers: ${passengersLabel}`,
     departureIso ? `Departure: ${departureIso}` : null,
+    departureTimeLabel ? `Departure time: ${departureTimeLabel}` : null,
     returnIso && input.tripType !== 'one_way' ? `Return: ${returnIso}` : null,
     input.fromPlaceId ? `fromPlaceId: ${input.fromPlaceId}` : null,
     input.toPlaceId ? `toPlaceId: ${input.toPlaceId}` : null,
@@ -75,6 +81,7 @@ export function mapPrivateJetFormToAppRequest(input: PrivateJetFormSubmitInput):
       flyingFrom: from,
       flyingTo: to,
       departureDate: departureIso,
+      ...(departureTimeLabel ? { departureTime: departureTimeLabel } : {}),
       ...(returnIso && input.tripType !== 'one_way' ? { returnDate: returnIso } : {}),
       passengers,
       category: passengersLabel,

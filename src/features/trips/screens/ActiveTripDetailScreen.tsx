@@ -12,7 +12,7 @@
 import Feather from '@expo/vector-icons/Feather';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { useCallback, useMemo } from 'react';
+import { useMemo } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -25,8 +25,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { HomeTabBar, HOME_TAB_BAR_CONTENT_HEIGHT } from '@/features/home/components/HomeTabBar';
-import { isMainTabKey, requestMainTab } from '@/features/home/tabBar/mainTabSelection';
+import { HOME_TAB_BAR_CONTENT_HEIGHT } from '@/features/home/components/HomeTabBar';
 import { AirActiveTripBody } from '@/features/trips/air/AirActiveTripBody';
 import { ChauffeurActiveTripBody } from '@/features/trips/chauffeur/ChauffeurActiveTripBody';
 import { GenericActiveTripBody } from '@/features/trips/components/GenericActiveTripBody';
@@ -147,15 +146,6 @@ export function ActiveTripDetailScreen({ adminId, clientId, saleId }: ActiveTrip
     detailValueSize: layout.detailValueSize,
   };
 
-  const handleTabPress = useCallback(
-    (tabKey: string) => {
-      if (!isMainTabKey(tabKey)) return;
-      requestMainTab(tabKey);
-      router.replace('/');
-    },
-    [router],
-  );
-
   const booting = isScreenBooting({
     enabled: canFetch,
     isPending,
@@ -167,7 +157,6 @@ export function ActiveTripDetailScreen({ adminId, clientId, saleId }: ActiveTrip
     return (
       <View style={styles.root}>
         <ScreenBootLoader accessibilityLabel="Loading your trip" />
-        <HomeTabBar activeTab="trips" onTabPress={handleTabPress} />
       </View>
     );
   }
@@ -235,8 +224,6 @@ export function ActiveTripDetailScreen({ adminId, clientId, saleId }: ActiveTrip
           </>
         ) : null}
       </ScrollView>
-
-      <HomeTabBar activeTab="trips" onTabPress={handleTabPress} />
     </View>
   );
 }

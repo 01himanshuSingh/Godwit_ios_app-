@@ -1,6 +1,7 @@
 import Feather from '@expo/vector-icons/Feather';
+import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -27,6 +28,8 @@ import { HotelSearchStateCard } from '@/features/hotel-booking/components/HotelS
 import { useLinkedTravellers } from '@/features/hotel-booking/hooks/useLinkedTravellers';
 import { homeContentInset } from '@/features/home/layout/homeContentInset';
 import { requestMainTab } from '@/features/home/tabBar/mainTabSelection';
+import { getClientProfileSafe } from '@/lib/firebase/clients';
+import { useActiveClientProfile } from '@/lib/session/useActiveClientProfile';
 import { ScreenBootLoader } from '@/ui/loading';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
@@ -43,6 +46,40 @@ function formatCountdown(totalSeconds: number): string {
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+/** Split a CRM phone string (e.g. "+91 9876543210") + optional dial code into checkout fields. */
+function parseProfilePhone(
+  rawPhone: string | null | undefined,
+  rawCountryCode: string | null | undefined,
+): { countryCode: string; phoneNumber: string } {
+  const explicitCodeDigits = (rawCountryCode ?? '').replace(/\D/g, '');
+  const trimmed = (rawPhone ?? '').trim();
+
+  if (explicitCodeDigits) {
+    const code = `+${explicitCodeDigits}`;
+    const digits = trimmed.replace(/\D/g, '');
+    const number =
+      digits.startsWith(explicitCodeDigits) && digits.length > explicitCodeDigits.length + 5
+        ? digits.slice(explicitCodeDigits.length)
+        : digits;
+    return { countryCode: code, phoneNumber: number };
+  }
+
+  if (trimmed.startsWith('+')) {
+    const match = trimmed.match(/^\+(\d{1,3})[\s\-()]*(.+)$/);
+    if (match) {
+      return {
+        countryCode: `+${match[1]}`,
+        phoneNumber: match[2].replace(/\D/g, ''),
+      };
+    }
+  }
+
+  return {
+    countryCode: '+1',
+    phoneNumber: trimmed.replace(/\D/g, ''),
+  };
 }
 
 export function HotelGuestsScreen() {
@@ -77,9 +114,35 @@ export function HotelGuestsScreen() {
     return () => clearInterval(interval);
   }, [quote?.expiresAt]);
 
-  const [email, setEmail] = useState('');
-  const [countryCode, setCountryCode] = useState('+1');
-  const [phoneNumber, setPhoneNumber] = useState('');
+  const { profile: sessionProfile, isHydrating: isProfileHydrating } = useActiveClientProfile();
+  const adminId = sessionProfile?.adminId?.trim() ?? '';
+  const clientId = sessionProfile?.clientId?.trim() ?? '';
+
+  const clientProfileQuery = useQuery({
+    queryKey: ['profile', 'client', adminId, clientId],
+    queryFn: () => getClientProfileSafe(adminId, clientId),
+    enabled: !isProfileHydrating && Boolean(adminId && clientId),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const clientProfile = clientProfileQuery.data?.profile ?? null;
+  const defaultEmail =
+    clientProfile?.contactEmail?.trim() || sessionProfile?.contactEmail?.trim() || '';
+  const defaultPhone = useMemo(
+    () => parseProfilePhone(clientProfile?.contactPhone, clientProfile?.phoneCountryCode),
+    [clientProfile?.contactPhone, clientProfile?.phoneCountryCode],
+  );
+
+  const [emailDraft, setEmailDraft] = useState<string | null>(null);
+  const [countryCodeDraft, setCountryCodeDraft] = useState<string | null>(null);
+  const [phoneNumberDraft, setPhoneNumberDraft] = useState<string | null>(null);
+
+  const email = emailDraft ?? defaultEmail;
+  const countryCode = countryCodeDraft ?? defaultPhone.countryCode;
+  const phoneNumber = phoneNumberDraft ?? defaultPhone.phoneNumber;
+  const setEmail = setEmailDraft;
+  const setCountryCode = setCountryCodeDraft;
+  const setPhoneNumber = setPhoneNumberDraft;
   const [selectedBySlot, setSelectedBySlot] = useState<(string | null)[][]>(() =>
     occupancies.map((occ) => Array.from({ length: Math.max(1, occ.adults) }, () => null)),
   );
@@ -429,7 +492,7 @@ export function HotelGuestsScreen() {
         </Pressable>
       </ScrollView>
 
-      <View style={[styles.bottomBar, { paddingHorizontal: inset }]}>
+      <View style={[styles.bottomBar, { paddingHorizontal: inset, paddingBottom: 24 }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Continue To Reserve"

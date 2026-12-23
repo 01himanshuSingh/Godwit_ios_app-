@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
-import { HomeTabBar } from '@/features/home/components/HomeTabBar';
 import { HomeScreen } from '@/features/home/screens/HomeScreen';
-import { HomeTabBarVisibilityProvider } from '@/features/home/tabBar/HomeTabBarVisibility';
 import {
-  isMainTabKey,
+  getActiveMainTab,
   isPersistentMainTabKey,
+  requestMainTab,
   subscribeMainTabRequest,
   takePendingMainTab,
   type MainTabKey,
@@ -20,10 +19,10 @@ import { useGodwitFonts } from '@/ui/fonts/useGodwitFonts';
 import { colors } from '@/ui/tokens/colors';
 
 function initialTab(): MainTabKey {
-  return takePendingMainTab() ?? 'home';
+  return takePendingMainTab() ?? getActiveMainTab();
 }
 
-function MainTabBody() {
+export function MainTabScreen() {
   const fontsLoaded = useGodwitFonts();
   const [activeTab, setActiveTab] = useState<MainTabKey>(initialTab);
   /** Tab to restore when leaving the Request flow via back. */
@@ -43,13 +42,8 @@ function MainTabBody() {
     });
   }, []);
 
-  const handleTabPress = useCallback((tabKey: string) => {
-    if (!isMainTabKey(tabKey)) return;
-    setActiveTab(tabKey);
-  }, []);
-
   const handleRequestsBack = useCallback(() => {
-    setActiveTab(previousPersistentTabRef.current);
+    requestMainTab(previousPersistentTabRef.current);
   }, []);
 
   if (!fontsLoaded) {
@@ -69,17 +63,7 @@ function MainTabBody() {
         {activeTab === 'messages' ? <MessagesScreen /> : null}
         {activeTab === 'profile' ? <ProfileScreen /> : null}
       </View>
-
-      <HomeTabBar activeTab={activeTab} onTabPress={handleTabPress} />
     </View>
-  );
-}
-
-export function MainTabScreen() {
-  return (
-    <HomeTabBarVisibilityProvider>
-      <MainTabBody />
-    </HomeTabBarVisibilityProvider>
   );
 }
 

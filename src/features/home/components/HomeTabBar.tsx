@@ -83,8 +83,7 @@ function SideTab({
       onPress={() => onTabPress?.(tab.key)}
       style={({ pressed }) => [styles.tabPressable, pressed && styles.tabPressed]}
     >
-      <View style={styles.tab}>
-        {isActive ? <View style={styles.activeTick} /> : null}
+      <View style={[styles.tab, isActive && styles.tabActive]}>
         <TabIcon tabKey={tab.key} icon={tab.icon} tint={tint} active={isActive} />
         <Text
           style={[styles.tabLabel, { color: tint }, isActive && styles.tabLabelActive]}
@@ -100,7 +99,7 @@ function SideTab({
 export function HomeTabBar({ activeTab = 'home', onTabPress }: HomeTabBarProps) {
   const insets = useSafeAreaInsets();
   const { suppressed } = useHomeTabBarVisibility();
-  const bottomPad = Math.max(insets.bottom, 8);
+  const bottomOffset = Math.max(insets.bottom, 10) + 4;
   const requestActive = activeTab === 'requests';
 
   if (suppressed) {
@@ -108,89 +107,96 @@ export function HomeTabBar({ activeTab = 'home', onTabPress }: HomeTabBarProps) 
   }
 
   return (
-    <View style={[styles.bar, { paddingBottom: bottomPad }]} accessibilityRole="tablist">
-      <View style={styles.hairline} />
-      <View style={styles.row}>
-        {LEFT_TABS.map((tab) => (
-          <SideTab key={tab.key} tab={tab} activeTab={activeTab} onTabPress={onTabPress} />
-        ))}
+    <View style={[styles.wrapper, { paddingBottom: bottomOffset }]} pointerEvents="box-none">
+      <View style={styles.pill} accessibilityRole="tablist">
+        <View style={styles.row}>
+          {LEFT_TABS.map((tab) => (
+            <SideTab key={tab.key} tab={tab} activeTab={activeTab} onTabPress={onTabPress} />
+          ))}
 
-        <View style={styles.centerSlot}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: requestActive }}
-            accessibilityLabel="New request"
-            onPress={() => onTabPress?.('requests')}
-            style={({ pressed }) => [styles.centerPressable, pressed && styles.centerPressed]}
-          >
-            <View style={[styles.centerButton, requestActive && styles.centerButtonActive]}>
-              <Feather name="plus" size={26} color={colors.primaryForeground} />
-            </View>
-            <Text
-              style={[
-                styles.centerLabel,
-                requestActive ? styles.centerLabelActive : styles.centerLabelIdle,
-              ]}
-              numberOfLines={1}
+          <View style={styles.centerSlot}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected: requestActive }}
+              accessibilityLabel="New request"
+              onPress={() => onTabPress?.('requests')}
+              style={({ pressed }) => [styles.centerPressable, pressed && styles.centerPressed]}
             >
-              Request
-            </Text>
-          </Pressable>
-        </View>
+              <View style={[styles.centerButton, requestActive && styles.centerButtonActive]}>
+                <Feather name="plus" size={24} color={colors.primaryForeground} />
+              </View>
+              <Text
+                style={[
+                  styles.centerLabel,
+                  requestActive ? styles.centerLabelActive : styles.centerLabelIdle,
+                ]}
+                numberOfLines={1}
+              >
+                Request
+              </Text>
+            </Pressable>
+          </View>
 
-        {RIGHT_TABS.map((tab) => (
-          <SideTab key={tab.key} tab={tab} activeTab={activeTab} onTabPress={onTabPress} />
-        ))}
+          {RIGHT_TABS.map((tab) => (
+            <SideTab key={tab.key} tab={tab} activeTab={activeTab} onTabPress={onTabPress} />
+          ))}
+        </View>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  bar: {
+  wrapper: {
     width: '100%',
-    backgroundColor: colors.card,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.headerBorder,
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    backgroundColor: 'transparent',
     overflow: 'visible',
     zIndex: 20,
   },
-  hairline: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.headerBorder,
+  pill: {
+    width: '100%',
+    maxWidth: 440,
+    borderRadius: 999,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.headerBorder,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    overflow: 'visible',
+    shadowColor: '#1B2915',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.12,
+    shadowRadius: 20,
+    elevation: 10,
   },
   row: {
     height: HOME_TAB_BAR_CONTENT_HEIGHT,
     flexDirection: 'row',
-    alignItems: 'stretch',
+    alignItems: 'center',
     overflow: 'visible',
   },
   tabPressable: {
     flex: 1,
     minWidth: 0,
+    paddingHorizontal: 2,
   },
   tabPressed: {
     opacity: 0.72,
+    transform: [{ scale: 0.96 }],
   },
   tab: {
-    flex: 1,
+    height: 46,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
-    paddingTop: 6,
-    paddingBottom: 4,
+    gap: 2,
+    paddingHorizontal: 6,
   },
-  activeTick: {
-    position: 'absolute',
-    top: 0,
-    width: 28,
-    height: 2,
-    borderRadius: 1,
-    backgroundColor: colors.forest,
+  tabActive: {
+    backgroundColor: '#F1EDE4',
   },
   tripsIconTilt: {
     transform: [{ rotate: '-45deg' }],
@@ -205,24 +211,24 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.manrope.semibold,
   },
   centerSlot: {
-    width: 72,
+    width: 68,
     alignItems: 'center',
-    justifyContent: 'flex-start',
+    justifyContent: 'center',
     overflow: 'visible',
   },
   centerPressable: {
     alignItems: 'center',
-    marginTop: -HOME_TAB_BAR_CENTER_LIFT,
-    gap: 4,
+    marginTop: -HOME_TAB_BAR_CENTER_LIFT + 4,
+    gap: 3,
   },
   centerPressed: {
     opacity: 0.88,
-    transform: [{ scale: 0.96 }],
+    transform: [{ scale: 0.95 }],
   },
   centerButton: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: colors.forest,
     alignItems: 'center',
     justifyContent: 'center',
