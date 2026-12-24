@@ -23,7 +23,7 @@ export function NewRequestButton({ onPress }: NewRequestButtonProps) {
     >
       <View style={styles.button}>
         <Feather name="plus" size={15} color={colors.sand} strokeWidth={2.25} />
-        <Text style={styles.label}>New request</Text>
+        <Text style={styles.label}>New Request</Text>
       </View>
     </Pressable>
   );

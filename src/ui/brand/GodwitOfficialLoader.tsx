@@ -146,10 +146,7 @@ export function GodwitOfficialLoader({
       {showBrand ? (
         <Animated.View style={[styles.copy, copyStyle]}>
           {fontsLoaded ? (
-            <>
-              <Text style={styles.brand}>G O D W I T</Text>
-              <Text style={styles.tagline}>Private travel management</Text>
-            </>
+            <Text style={styles.brand}>G O D W I T</Text>
           ) : (
             <View style={styles.copySpacer} />
           )}

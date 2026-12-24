@@ -1,6 +1,8 @@
 /**
  * Auth gate: Firebase + validated client session required for app surfaces.
- * Pending magic-link wait → complete-login (survives Expo Go reload).
+ * - Verified signup user awaiting Step 3 (`registerClientAccount`) → sign-up
+ * - Pending magic-link wait → complete-login (survives Expo Go reload)
+ * - Unauthenticated users can navigate freely between sign-in, sign-up, and complete-login.
  * Cold-start spinner is handled by GodwitBootGate — keep this surface quiet.
  */
 import { useRouter, useSegments, type Href } from 'expo-router';
@@ -13,6 +15,7 @@ import { colors } from '@/ui/tokens/colors';
 
 const COMPLETE_LOGIN_HREF = '/(auth)/complete-login' as Href;
 const SIGN_IN_HREF = '/(auth)/sign-in' as Href;
+const SIGN_UP_HREF = '/(auth)/sign-up' as Href;
 
 type AuthGateProps = {
   children: React.ReactNode;
@@ -21,7 +24,7 @@ type AuthGateProps = {
 export function AuthGate({ children }: AuthGateProps) {
   const router = useRouter();
   const segments = useSegments();
-  const { session, isLoading: authLoading, pendingAuth } = useAuth();
+  const { session, isLoading: authLoading, pendingAuth, pendingSignupUser } = useAuth();
   const { profile, isHydrating } = useActiveClientProfile();
 
   const ready = !authLoading && !isHydrating;
@@ -31,7 +34,8 @@ export function AuthGate({ children }: AuthGateProps) {
   const inAuthGroup = segments[0] === '(auth)';
   const authScreen = String(segments[1] ?? '');
   const onCompleteLogin = inAuthGroup && authScreen === 'complete-login';
-  const waitingForLink = Boolean(pendingAuth?.email);
+  const onSignUp = inAuthGroup && authScreen === 'sign-up';
+  const waitingForLink = Boolean(pendingAuth?.email) && !pendingSignupUser;
 
   useEffect(() => {
     if (!ready) return;
@@ -41,15 +45,29 @@ export function AuthGate({ children }: AuthGateProps) {
       return;
     }
 
+    if (!signedIn && pendingSignupUser && !onSignUp) {
+      router.replace(SIGN_UP_HREF);
+      return;
+    }
+
     if (!signedIn && waitingForLink && !onCompleteLogin) {
       router.replace(COMPLETE_LOGIN_HREF);
       return;
     }
 
-    if (!signedIn && !waitingForLink && !inAuthGroup) {
+    if (!signedIn && !waitingForLink && !pendingSignupUser && !inAuthGroup) {
       router.replace(SIGN_IN_HREF);
     }
-  }, [ready, signedIn, inAuthGroup, waitingForLink, onCompleteLogin, router]);
+  }, [
+    ready,
+    signedIn,
+    inAuthGroup,
+    waitingForLink,
+    pendingSignupUser,
+    onCompleteLogin,
+    onSignUp,
+    router,
+  ]);
 
   // Boot splash covers first paint; keep a quiet brand surface while redirecting.
   if (!ready || (!signedIn && !inAuthGroup)) {

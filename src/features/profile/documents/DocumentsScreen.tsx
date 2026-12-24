@@ -253,7 +253,7 @@ export function DocumentsScreen() {
                   {trips.isFetchingNextPage ? (
                     <ActivityIndicator color={colors.forest} />
                   ) : (
-                    <Text style={styles.loadMoreLabel}>Load more</Text>
+                    <Text style={styles.loadMoreLabel}>Load More</Text>
                   )}
                 </Pressable>
               ) : null}
@@ -289,7 +289,7 @@ export function DocumentsScreen() {
                   {personal.isFetchingNextPage ? (
                     <ActivityIndicator color={colors.forest} />
                   ) : (
-                    <Text style={styles.loadMoreLabel}>Load more</Text>
+                    <Text style={styles.loadMoreLabel}>Load More</Text>
                   )}
                 </Pressable>
               ) : null}

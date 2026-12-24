@@ -38,7 +38,7 @@ export function ProfileHubFooter({
           ) : (
             <>
               <Feather name="log-out" size={14} color="#8B3A3A" />
-              <Text style={styles.signOutLabel}>Sign out of Sovereign Vault</Text>
+              <Text style={styles.signOutLabel}>Sign Out of Sovereign Vault</Text>
             </>
           )}
         </View>

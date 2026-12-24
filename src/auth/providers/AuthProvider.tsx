@@ -5,21 +5,50 @@ import { useMagicLinkHandler } from '@/auth/hooks/useMagicLinkHandler';
 import {
   completeMagicLink,
   establishClientSessionFromUser,
+  verifyMagicLinkForSignup,
+  type VerifySignupMagicLinkResult,
 } from '@/auth/services/magicLink/completeMagicLink';
-import { sendMagicLink } from '@/auth/services/magicLink/sendMagicLink';
+import { sendMagicLink, sendSignupMagicLink } from '@/auth/services/magicLink/sendMagicLink';
 import {
   clearPendingAuth,
   getPendingAuth,
   isPendingAuthFresh,
+  isPendingSignupVerified,
+  markPendingSignupVerified,
   type PendingAuth,
 } from '@/auth/services/pendingAuthStorage';
+import {
+  getMyRegistrationStatus,
+  registerClientAccount,
+} from '@/auth/services/signup/clientSignupApi';
 import { signInWithClientEmail } from '@/auth/services/testing/signInWithClientEmail';
-import { signOutFirebaseUser, subscribeFirebaseAuthState } from '@/lib/firebase/firebaseAuth';
+import {
+  getFirebaseAuth,
+  signOutFirebaseUser,
+  subscribeFirebaseAuthState,
+} from '@/lib/firebase/firebaseAuth';
 import {
   clearActiveClientProfile,
   hydrateActiveClientProfile,
 } from '@/lib/session/activeClientProfile';
 import { clearStoredSession, getStoredSession, type AuthSession } from '@/lib/session/bffSession';
+
+export type PendingSignupUser = {
+  uid: string;
+  email: string;
+};
+
+export type CompleteClientRegistrationInput = {
+  name: string;
+  contactPhone: string;
+  contactPhoneCountryCode: string;
+  termsAccepted: true;
+  termsVersion: 'v1';
+};
+
+export type CompleteMagicLinkOutcome = {
+  nextStep: 'home' | 'signup-details';
+};
 
 type AuthContextValue = {
   session: AuthSession | null;
@@ -27,10 +56,16 @@ type AuthContextValue = {
   /** Fresh pending magic-link wait state (survives Expo Go reload). */
   pendingAuth: PendingAuth | null;
   pendingMagicLinkEmail: string | null;
+  /** Verified Firebase user awaiting Step 3 (`registerClientAccount`) in signup flow. */
+  pendingSignupUser: PendingSignupUser | null;
   setPendingMagicLinkEmail: (email: string | null) => void;
   sendMagicLinkEmail: (email: string) => Promise<void>;
-  completeMagicLinkSignIn: (linkUrl: string) => Promise<void>;
+  startSignupMagicLink: (email: string) => Promise<void>;
+  resendMagicLinkEmail: () => Promise<void>;
+  completeMagicLinkSignIn: (linkUrl: string) => Promise<CompleteMagicLinkOutcome>;
+  completeClientRegistration: (input: CompleteClientRegistrationInput) => Promise<void>;
   clearPendingMagicLink: () => Promise<void>;
+  cancelPendingSignup: () => Promise<void>;
   /** Legacy testing path — CRM email lookup without Firebase Auth. */
   signInWithTestingEmail: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -49,6 +84,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [pendingAuth, setPendingAuth] = useState<PendingAuth | null>(null);
   const [pendingMagicLinkEmail, setPendingMagicLinkEmail] = useState<string | null>(null);
+  const [pendingSignupUser, setPendingSignupUser] = useState<PendingSignupUser | null>(null);
   const [magicLinkError, setMagicLinkError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -58,17 +94,55 @@ export function AuthProvider({ children }: AuthProviderProps) {
       void (async () => {
         try {
           await hydrateActiveClientProfile();
-          const freshPending = await isPendingAuthFresh();
+          const [freshPending, rawPending, signupVerified] = await Promise.all([
+            isPendingAuthFresh(),
+            getPendingAuth(),
+            isPendingSignupVerified(),
+          ]);
+
           if (!cancelled) {
             setPendingAuth(freshPending);
             setPendingMagicLinkEmail(freshPending?.email ?? null);
           }
 
           if (user) {
+            const isSignupInProgress =
+              signupVerified || freshPending?.mode === 'signup' || rawPending?.mode === 'signup';
+
+            if (isSignupInProgress) {
+              // Check if backend already registered this user; otherwise keep them on Step 3.
+              let alreadyActive = false;
+              try {
+                const status = await getMyRegistrationStatus();
+                alreadyActive = Boolean(
+                  status.registered ||
+                  (status.registrationStatus === 'active' && status.clientId && status.adminId),
+                );
+              } catch {
+                alreadyActive = false;
+              }
+
+              if (!alreadyActive) {
+                const verifiedEmail = (user.email || freshPending?.email || rawPending?.email || '')
+                  .trim()
+                  .toLowerCase();
+                await markPendingSignupVerified(verifiedEmail);
+                await clearStoredSession();
+                await clearActiveClientProfile();
+                if (!cancelled) {
+                  setSession(null);
+                  setPendingSignupUser({ uid: user.uid, email: verifiedEmail });
+                  setMagicLinkError(null);
+                }
+                return;
+              }
+            }
+
             try {
               const result = await establishClientSessionFromUser(user);
               if (!cancelled) {
                 setSession(result.session);
+                setPendingSignupUser(null);
                 setPendingAuth(null);
                 setPendingMagicLinkEmail(null);
                 setMagicLinkError(null);
@@ -78,6 +152,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
               await clearActiveClientProfile();
               if (!cancelled) {
                 setSession(null);
+                setPendingSignupUser(null);
                 setMagicLinkError(error instanceof Error ? error.message : String(error));
               }
             }
@@ -89,6 +164,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
           await clearActiveClientProfile();
           if (!cancelled) {
             setSession(null);
+            setPendingSignupUser(null);
           }
         } finally {
           if (!cancelled) {
@@ -104,17 +180,30 @@ export function AuthProvider({ children }: AuthProviderProps) {
     };
   }, []);
 
+  const handleDeepLinkSuccess = useCallback(() => {
+    void getStoredSession().then((next) => {
+      setSession(next);
+      setPendingSignupUser(null);
+      setPendingMagicLinkEmail(null);
+      setPendingAuth(null);
+      setMagicLinkError(null);
+    });
+  }, []);
+
+  const handleDeepLinkSignupVerified = useCallback((result: VerifySignupMagicLinkResult) => {
+    setPendingSignupUser({ uid: result.uid, email: result.email });
+    setMagicLinkError(null);
+  }, []);
+
+  const handleDeepLinkError = useCallback((error: Error) => {
+    setMagicLinkError(error.message);
+  }, []);
+
   useMagicLinkHandler({
     email: pendingMagicLinkEmail,
-    onSuccess: () => {
-      void getStoredSession().then((next) => {
-        setSession(next);
-        setPendingMagicLinkEmail(null);
-        setPendingAuth(null);
-        setMagicLinkError(null);
-      });
-    },
-    onError: (error) => setMagicLinkError(error.message),
+    onSuccess: handleDeepLinkSuccess,
+    onSignupVerified: handleDeepLinkSignupVerified,
+    onError: handleDeepLinkError,
   });
 
   const sendMagicLinkEmail = useCallback(async (email: string) => {
@@ -122,11 +211,34 @@ export function AuthProvider({ children }: AuthProviderProps) {
     const pending = await getPendingAuth();
     setPendingAuth(pending);
     setPendingMagicLinkEmail(result.email);
+    setPendingSignupUser(null);
     setMagicLinkError(null);
   }, []);
 
+  const startSignupMagicLink = useCallback(async (email: string) => {
+    const result = await sendSignupMagicLink({ email });
+    const pending = await getPendingAuth();
+    setPendingAuth(pending);
+    setPendingMagicLinkEmail(result.email);
+    setPendingSignupUser(null);
+    setMagicLinkError(null);
+  }, []);
+
+  const resendMagicLinkEmail = useCallback(async () => {
+    const pending = (await isPendingAuthFresh()) ?? (await getPendingAuth());
+    const email = pending?.email ?? pendingMagicLinkEmail;
+    if (!email) {
+      throw new Error('Please enter your email again.');
+    }
+    if (pending?.mode === 'signup') {
+      await startSignupMagicLink(email);
+    } else {
+      await sendMagicLinkEmail(email);
+    }
+  }, [pendingMagicLinkEmail, sendMagicLinkEmail, startSignupMagicLink]);
+
   const completeMagicLinkSignIn = useCallback(
-    async (linkUrl: string) => {
+    async (linkUrl: string): Promise<CompleteMagicLinkOutcome> => {
       const pending = (await isPendingAuthFresh()) ?? (await getPendingAuth());
       const email = pending?.email ?? pendingMagicLinkEmail;
       if (!email) {
@@ -134,11 +246,20 @@ export function AuthProvider({ children }: AuthProviderProps) {
       }
 
       try {
+        if (pending?.mode === 'signup') {
+          const verified = await verifyMagicLinkForSignup({ email, linkUrl });
+          setPendingSignupUser({ uid: verified.uid, email: verified.email });
+          setMagicLinkError(null);
+          return { nextStep: 'signup-details' };
+        }
+
         const result = await completeMagicLink({ email, linkUrl });
         setSession(result.session);
+        setPendingSignupUser(null);
         setPendingAuth(null);
         setPendingMagicLinkEmail(null);
         setMagicLinkError(null);
+        return { nextStep: 'home' };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (/expired|already used|Request a new link/i.test(message)) {
@@ -153,8 +274,48 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [pendingMagicLinkEmail],
   );
 
+  const completeClientRegistration = useCallback(async (input: CompleteClientRegistrationInput) => {
+    const currentUser = getFirebaseAuth().currentUser;
+    if (!currentUser) {
+      throw new Error('Your verification session expired. Please verify your email again.');
+    }
+
+    await registerClientAccount({
+      name: input.name.trim(),
+      contactPhone: input.contactPhone.trim(),
+      contactPhoneCountryCode: input.contactPhoneCountryCode.trim(),
+      termsAccepted: true,
+      termsVersion: input.termsVersion,
+      registrationChannel: 'mobile_app',
+    });
+
+    // Force token refresh so custom claims provisioned by `registerClientAccount` are active.
+    await currentUser.getIdTokenResult(true);
+    const result = await establishClientSessionFromUser(currentUser);
+
+    setSession(result.session);
+    setPendingSignupUser(null);
+    setPendingAuth(null);
+    setPendingMagicLinkEmail(null);
+    setMagicLinkError(null);
+  }, []);
+
   const clearPendingMagicLink = useCallback(async () => {
     await clearPendingAuth();
+    setPendingAuth(null);
+    setPendingMagicLinkEmail(null);
+    setMagicLinkError(null);
+  }, []);
+
+  const cancelPendingSignup = useCallback(async () => {
+    try {
+      await signOutFirebaseUser();
+    } catch {
+      // ignore — still clear local state
+    }
+    await Promise.all([clearStoredSession(), clearActiveClientProfile(), clearPendingAuth()]);
+    setSession(null);
+    setPendingSignupUser(null);
     setPendingAuth(null);
     setPendingMagicLinkEmail(null);
     setMagicLinkError(null);
@@ -167,6 +328,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     }
     const result = await signInWithClientEmail(email);
     setSession(result.session);
+    setPendingSignupUser(null);
     setMagicLinkError(null);
     setPendingMagicLinkEmail(null);
     setPendingAuth(null);
@@ -181,8 +343,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
     }
     await Promise.all([clearStoredSession(), clearActiveClientProfile(), clearPendingAuth()]);
     setSession(null);
+    setPendingSignupUser(null);
     setPendingAuth(null);
     setPendingMagicLinkEmail(null);
+    setMagicLinkError(null);
+  }, []);
+
+  const clearMagicLinkError = useCallback(() => {
     setMagicLinkError(null);
   }, []);
 
@@ -192,26 +359,37 @@ export function AuthProvider({ children }: AuthProviderProps) {
       isLoading,
       pendingAuth,
       pendingMagicLinkEmail,
+      pendingSignupUser,
       setPendingMagicLinkEmail,
       sendMagicLinkEmail,
+      startSignupMagicLink,
+      resendMagicLinkEmail,
       completeMagicLinkSignIn,
+      completeClientRegistration,
       clearPendingMagicLink,
+      cancelPendingSignup,
       signInWithTestingEmail,
       signOut,
       magicLinkError,
-      clearMagicLinkError: () => setMagicLinkError(null),
+      clearMagicLinkError,
     }),
     [
       session,
       isLoading,
       pendingAuth,
       pendingMagicLinkEmail,
+      pendingSignupUser,
       sendMagicLinkEmail,
+      startSignupMagicLink,
+      resendMagicLinkEmail,
       completeMagicLinkSignIn,
+      completeClientRegistration,
       clearPendingMagicLink,
+      cancelPendingSignup,
       signInWithTestingEmail,
       signOut,
       magicLinkError,
+      clearMagicLinkError,
     ],
   );
 

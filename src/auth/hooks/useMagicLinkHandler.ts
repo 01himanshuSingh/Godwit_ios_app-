@@ -4,12 +4,18 @@ import { useEffect, useRef } from 'react';
 import {
   completeMagicLink,
   isFirebaseMagicLink,
+  verifyMagicLinkForSignup,
+  type VerifySignupMagicLinkResult,
 } from '@/auth/services/magicLink/completeMagicLink';
-import { getPendingAuth, isPendingAuthFresh } from '@/auth/services/pendingAuthStorage';
+import {
+  getPendingAuth,
+  isPendingAuthFresh,
+  type PendingAuth,
+} from '@/auth/services/pendingAuthStorage';
 
 /**
- * When the user taps the Firebase sign-in link in email, Android/iOS opens the app
- * with that URL. Complete Firebase Auth + client entitlement without a paste UI.
+ * When the user taps the Firebase sign-in/verification link in email, Android/iOS opens the app
+ * with that URL. Complete Firebase Auth (+ client entitlement for sign-in, or Step 3 handoff for sign-up).
  */
 function isMagicLinkUrl(url: string): boolean {
   if (isFirebaseMagicLink(url)) {
@@ -29,12 +35,14 @@ function isMagicLinkUrl(url: string): boolean {
 type UseMagicLinkHandlerOptions = {
   email: string | null;
   onSuccess?: () => void;
+  onSignupVerified?: (result: VerifySignupMagicLinkResult) => void;
   onError?: (error: Error) => void;
 };
 
 export function useMagicLinkHandler({
   email,
   onSuccess,
+  onSignupVerified,
   onError,
 }: UseMagicLinkHandlerOptions): void {
   const emailRef = useRef(email);
@@ -45,16 +53,16 @@ export function useMagicLinkHandler({
   }, [email]);
 
   useEffect(() => {
-    async function resolveEmail(): Promise<string | null> {
-      if (emailRef.current) {
-        return emailRef.current;
-      }
+    async function resolvePending(): Promise<{ email: string | null; mode: PendingAuth['mode'] }> {
       const fresh = await isPendingAuthFresh();
       if (fresh?.email) {
-        return fresh.email;
+        return { email: fresh.email, mode: fresh.mode };
       }
       const pending = await getPendingAuth();
-      return pending?.email ?? null;
+      if (pending?.email) {
+        return { email: pending.email, mode: pending.mode };
+      }
+      return { email: emailRef.current, mode: 'signin' };
     }
 
     async function handleUrl(url: string) {
@@ -67,7 +75,7 @@ export function useMagicLinkHandler({
       handlingUrlRef.current = url;
 
       try {
-        const resolvedEmail = await resolveEmail();
+        const { email: resolvedEmail, mode } = await resolvePending();
         if (!resolvedEmail) {
           onError?.(
             new Error(
@@ -76,8 +84,17 @@ export function useMagicLinkHandler({
           );
           return;
         }
-        await completeMagicLink({ email: resolvedEmail, linkUrl: url });
-        onSuccess?.();
+
+        if (mode === 'signup') {
+          const verified = await verifyMagicLinkForSignup({
+            email: resolvedEmail,
+            linkUrl: url,
+          });
+          onSignupVerified?.(verified);
+        } else {
+          await completeMagicLink({ email: resolvedEmail, linkUrl: url });
+          onSuccess?.();
+        }
       } catch (err) {
         onError?.(err instanceof Error ? err : new Error(String(err)));
       } finally {
@@ -96,5 +113,5 @@ export function useMagicLinkHandler({
     });
 
     return () => subscription.remove();
-  }, [onError, onSuccess]);
+  }, [onError, onSignupVerified, onSuccess]);
 }

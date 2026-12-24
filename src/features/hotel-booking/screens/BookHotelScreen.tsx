@@ -614,7 +614,7 @@ export function BookHotelScreen() {
             >
               <View style={[styles.addRoomButton, !canAddRoom && styles.stepperDisabled]}>
                 <Feather name="plus" size={16} color={colors.forest} />
-                <Text style={styles.addRoomText}>Add another room</Text>
+                <Text style={styles.addRoomText}>Add Another Room</Text>
               </View>
             </Pressable>
           </View>

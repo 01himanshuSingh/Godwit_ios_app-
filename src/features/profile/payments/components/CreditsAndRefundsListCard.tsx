@@ -97,7 +97,7 @@ export function CreditsAndRefundsListCard({
                         { fontSize: type.loadMore, lineHeight: type.loadMoreLine },
                       ]}
                     >
-                      Load more
+                      Load More
                     </Text>
                     <Feather name="chevron-down" size={15} color={colors.forest} />
                   </>

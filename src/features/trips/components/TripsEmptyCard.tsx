@@ -61,7 +61,7 @@ export function TripsEmptyCard({ mode, onNewRequest }: TripsEmptyCardProps) {
           style={styles.pressable}
         >
           <View style={styles.cta}>
-            <Text style={styles.ctaLabel}>New request</Text>
+            <Text style={styles.ctaLabel}>New Request</Text>
           </View>
         </Pressable>
       </View>

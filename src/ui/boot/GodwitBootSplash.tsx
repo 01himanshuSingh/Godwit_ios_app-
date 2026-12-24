@@ -221,9 +221,6 @@ export function GodwitBootSplash({
       {fontsLoaded ? (
         <Animated.View style={[styles.copy, copyStyle]}>
           <Text style={[styles.brand, isLockup && styles.brandLockup]}>G O D W I T</Text>
-          <Text style={[styles.tagline, isLockup && styles.taglineLockup]}>
-            Private travel management
-          </Text>
         </Animated.View>
       ) : (
         <View style={styles.copySpacer} />

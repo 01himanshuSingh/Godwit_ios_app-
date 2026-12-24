@@ -246,7 +246,7 @@ export function AddTravellerScreen() {
             {saving ? (
               <ActivityIndicator color={colors.sand} />
             ) : (
-              <Text style={styles.saveLabel}>Save traveller</Text>
+              <Text style={styles.saveLabel}>Save Traveller</Text>
             )}
           </View>
         </Pressable>

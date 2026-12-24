@@ -187,7 +187,7 @@ export function AddPassportScreen() {
             {saving ? (
               <ActivityIndicator color={colors.sand} />
             ) : (
-              <Text style={styles.saveLabel}>Save passport</Text>
+              <Text style={styles.saveLabel}>Save Passport</Text>
             )}
           </View>
         </Pressable>

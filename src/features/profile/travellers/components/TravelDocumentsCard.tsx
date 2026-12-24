@@ -206,7 +206,7 @@ export function TravelDocumentsCard({
       {expanded ? (
         <View style={styles.body}>
           <View style={styles.group}>
-            <SectionHeader title="Passports" onAdd={onAddPassport} addLabel="Add passport" />
+            <SectionHeader title="Passports" onAdd={onAddPassport} addLabel="Add Passport" />
             {passports.length === 0 ? (
               <Text style={styles.empty}>No passports on file yet.</Text>
             ) : (
@@ -219,7 +219,7 @@ export function TravelDocumentsCard({
           </View>
 
           <View style={styles.group}>
-            <SectionHeader title="Visas" onAdd={onAddVisa} addLabel="Add visa" />
+            <SectionHeader title="Visas" onAdd={onAddVisa} addLabel="Add Visa" />
             {visas.length === 0 ? (
               <Text style={styles.empty}>No visas on file yet.</Text>
             ) : (

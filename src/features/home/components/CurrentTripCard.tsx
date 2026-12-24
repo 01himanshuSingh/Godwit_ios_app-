@@ -273,7 +273,7 @@ export function CurrentTripEmptyCard({
           style={styles.pressable}
         >
           <View style={styles.emptyCta}>
-            <Text style={styles.emptyCtaLabel}>New request</Text>
+            <Text style={styles.emptyCtaLabel}>New Request</Text>
             <Feather name="arrow-right" size={14} color={colors.forest} />
           </View>
         </Pressable>

@@ -13,7 +13,7 @@ type PaymentsLoadMoreButtonProps = {
 };
 
 export function PaymentsLoadMoreButton({
-  label = 'Load more',
+  label = 'Load More',
   isFetching = false,
   onPress,
 }: PaymentsLoadMoreButtonProps) {

@@ -204,7 +204,7 @@ export function AddVisaScreen() {
             {saving ? (
               <ActivityIndicator color={colors.sand} />
             ) : (
-              <Text style={styles.saveLabel}>Save visa</Text>
+              <Text style={styles.saveLabel}>Save Visa</Text>
             )}
           </View>
         </Pressable>

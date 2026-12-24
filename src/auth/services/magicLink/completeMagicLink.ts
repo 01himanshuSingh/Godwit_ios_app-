@@ -1,4 +1,4 @@
-import { clearPendingAuth } from '@/auth/services/pendingAuthStorage';
+import { clearPendingAuth, markPendingSignupVerified } from '@/auth/services/pendingAuthStorage';
 import { validateClientAccess } from '@/lib/firebase/appUsers';
 import {
   checkIsFirebaseEmailSignInLink,
@@ -20,6 +20,12 @@ export type CompleteMagicLinkResult = {
   adminId: string;
   email: string;
   name: string;
+};
+
+export type VerifySignupMagicLinkResult = {
+  user: User;
+  uid: string;
+  email: string;
 };
 
 /**
@@ -82,7 +88,7 @@ export async function establishClientSessionFromUser(user: User): Promise<Comple
 }
 
 /**
- * Complete Firebase email-link sign-in (paste in Expo Go, or deep link later).
+ * Complete Firebase email-link sign-in for an existing client (paste in Expo Go, or deep link).
  */
 export async function completeMagicLink({
   email,
@@ -104,6 +110,41 @@ export async function completeMagicLink({
   try {
     const credential = await signInWithFirebaseEmailLink(normalizedEmail, link);
     return await establishClientSessionFromUser(credential.user);
+  } catch (error) {
+    throw mapFirebaseAuthError(error);
+  }
+}
+
+/**
+ * Complete Firebase email-link verification for Sign Up Step 2.
+ * Leaves the verified Firebase Auth user signed in so Step 3 (`registerClientAccount`) can run.
+ */
+export async function verifyMagicLinkForSignup({
+  email,
+  linkUrl,
+}: CompleteMagicLinkInput): Promise<VerifySignupMagicLinkResult> {
+  const normalizedEmail = email.trim().toLowerCase();
+  const link = linkUrl.trim();
+
+  if (!normalizedEmail.includes('@')) {
+    throw new Error('Please enter your email again.');
+  }
+  if (!link) {
+    throw new Error('Open the verification link from your email in this app.');
+  }
+  if (!checkIsFirebaseEmailSignInLink(link)) {
+    throw new Error('Invalid Firebase verification link.');
+  }
+
+  try {
+    const credential = await signInWithFirebaseEmailLink(normalizedEmail, link);
+    const verifiedEmail = credential.user.email?.trim().toLowerCase() || normalizedEmail;
+    await markPendingSignupVerified(verifiedEmail);
+    return {
+      user: credential.user,
+      uid: credential.user.uid,
+      email: verifiedEmail,
+    };
   } catch (error) {
     throw mapFirebaseAuthError(error);
   }

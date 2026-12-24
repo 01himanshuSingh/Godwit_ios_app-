@@ -25,10 +25,10 @@ export function RequestSuccessView({
       <Text style={styles.hint}>Typically answered within 2 hours</Text>
 
       <Pressable style={styles.primary} onPress={onViewRequest}>
-        <Text style={styles.primaryLabel}>View request</Text>
+        <Text style={styles.primaryLabel}>View Request</Text>
       </Pressable>
       <Pressable style={styles.secondary} onPress={onNewRequest}>
-        <Text style={styles.secondaryLabel}>New request</Text>
+        <Text style={styles.secondaryLabel}>New Request</Text>
       </Pressable>
     </View>
   );

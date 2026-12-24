@@ -30,7 +30,7 @@ export function TravellersEmptyCard({ onAddTraveller }: TravellersEmptyCardProps
         >
           <View style={styles.cta}>
             <Feather name="plus" size={16} color={colors.sand} />
-            <Text style={styles.ctaLabel}>Add traveller</Text>
+            <Text style={styles.ctaLabel}>Add Traveller</Text>
           </View>
         </Pressable>
       ) : null}

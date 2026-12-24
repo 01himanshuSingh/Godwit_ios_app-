@@ -1,6 +1,6 @@
 /**
  * Expo Go / early-dev handoff: paste Firebase magic link after Gmail copy.
- * Production / Dev Client: deep link will call the same complete path; this UI can hide.
+ * Production / Dev Client: deep link calls the same complete path; supports both sign-in & sign-up.
  */
 import * as Clipboard from 'expo-clipboard';
 import { useRouter, type Href } from 'expo-router';
@@ -22,6 +22,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/auth/providers/AuthProvider';
 import { isFirebaseMagicLink } from '@/auth/services/magicLink/completeMagicLink';
+import { getResendCooldownUntil } from '@/auth/services/pendingAuthStorage';
+import { mapSignupCallableError } from '@/auth/services/signup/clientSignupApi';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -32,16 +34,52 @@ export function CompleteMagicLinkScreen() {
     pendingAuth,
     pendingMagicLinkEmail,
     completeMagicLinkSignIn,
+    resendMagicLinkEmail,
     clearPendingMagicLink,
     magicLinkError,
     clearMagicLinkError,
   } = useAuth();
 
+  const isSignupMode = pendingAuth?.mode === 'signup';
   const email = pendingAuth?.email ?? pendingMagicLinkEmail ?? '';
   const [link, setLink] = useState('');
   const [focused, setFocused] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [localError, setLocalError] = useState<string | null>(null);
+
+  // Track resend cooldown countdown
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const syncCooldown = async () => {
+      const until = await getResendCooldownUntil();
+      const remaining = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      if (!active) return;
+      setCooldownSeconds(remaining);
+
+      if (remaining > 0) {
+        timer = setInterval(() => {
+          const next = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+          setCooldownSeconds(next);
+          if (next <= 0 && timer) {
+            clearInterval(timer);
+            timer = null;
+          }
+        }, 1000);
+      }
+    };
+
+    void syncCooldown();
+
+    return () => {
+      active = false;
+      if (timer) clearInterval(timer);
+    };
+  }, [pendingAuth?.sentAt]);
 
   useEffect(() => {
     if (!__DEV__) {
@@ -78,32 +116,59 @@ export function CompleteMagicLinkScreen() {
 
   async function onVerify() {
     setLocalError(null);
+    setResendMessage(null);
     clearMagicLinkError();
     const trimmed = link.trim();
     if (!trimmed) {
-      setLocalError('Paste the sign-in link from your email.');
+      setLocalError(
+        isSignupMode
+          ? 'Paste the verification link from your email.'
+          : 'Paste the sign-in link from your email.',
+      );
       return;
     }
 
     setSubmitting(true);
     try {
-      await completeMagicLinkSignIn(trimmed);
-      router.replace('/');
+      const outcome = await completeMagicLinkSignIn(trimmed);
+      if (outcome.nextStep === 'signup-details') {
+        router.replace('/(auth)/sign-up' as Href);
+      } else {
+        router.replace('/');
+      }
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Sign-in failed.';
+      const message = err instanceof Error ? err.message : 'Verification failed.';
       setLocalError(message);
       if (/Request a new link|expired|already used/i.test(message)) {
-        // AuthGate will send user to sign-in once pending is cleared.
-        router.replace('/(auth)/sign-in' as Href);
+        router.replace((isSignupMode ? '/(auth)/sign-up' : '/(auth)/sign-in') as Href);
       }
     } finally {
       setSubmitting(false);
     }
   }
 
+  async function onResend() {
+    if (resending || cooldownSeconds > 0) return;
+    setLocalError(null);
+    setResendMessage(null);
+    clearMagicLinkError();
+
+    setResending(true);
+    try {
+      await resendMagicLinkEmail();
+      setResendMessage('A fresh link has been sent to your email.');
+    } catch (err) {
+      setLocalError(
+        mapSignupCallableError(err, 'We couldn’t resend the link right now. Please try again.'),
+      );
+    } finally {
+      setResending(false);
+    }
+  }
+
   async function onDifferentEmail() {
     await clearPendingMagicLink();
-    router.replace('/(auth)/sign-in' as Href);
+    router.replace((isSignupMode ? '/(auth)/sign-up' : '/(auth)/sign-in') as Href);
   }
 
   const errorText = localError ?? magicLinkError;
@@ -114,7 +179,7 @@ export function CompleteMagicLinkScreen() {
 
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
           contentContainerStyle={[
@@ -128,13 +193,17 @@ export function CompleteMagicLinkScreen() {
             <Text style={styles.brand} accessibilityRole="header">
               GODWIT
             </Text>
-            <Text style={styles.eyebrow}>CHECK YOUR EMAIL</Text>
-            <Text style={styles.title}>Complete sign-in</Text>
+            <Text style={styles.eyebrow}>
+              {isSignupMode ? 'VERIFY YOUR EMAIL' : 'CHECK YOUR EMAIL'}
+            </Text>
+            <Text style={styles.title}>
+              {isSignupMode ? 'Confirm your email' : 'Complete sign-in'}
+            </Text>
             <Text style={styles.subtitle}>
-              We sent a sign-in link to {email || 'your email'}.{' '}
+              We sent a {isSignupMode ? 'verification' : 'sign-in'} link to {email || 'your email'}.{' '}
               {__DEV__
                 ? 'In Gmail, long-press the Sign in button and choose Copy link address (do NOT tap/open it in the browser, or the one-time code will be consumed).'
-                : 'Open the email on this device and tap the sign-in link to continue.'}
+                : `Open the email on this device and tap the ${isSignupMode ? 'verification' : 'sign-in'} link to continue.`}
             </Text>
           </View>
 
@@ -152,7 +221,7 @@ export function CompleteMagicLinkScreen() {
                   onFocus={() => setFocused(true)}
                   onBlur={() => setFocused(false)}
                   editable={!submitting}
-                  placeholder="Paste the full Firebase sign-in link"
+                  placeholder="Paste the full Firebase link"
                   placeholderTextColor={colors.muted}
                   accessibilityLabel="Magic link"
                 />
@@ -161,6 +230,8 @@ export function CompleteMagicLinkScreen() {
                   <Text style={styles.error} accessibilityRole="alert">
                     {errorText}
                   </Text>
+                ) : resendMessage ? (
+                  <Text style={styles.successText}>{resendMessage}</Text>
                 ) : (
                   <Text style={styles.hint}>
                     Do not open the link in Safari/Chrome first — long-press → Copy link address,
@@ -173,12 +244,14 @@ export function CompleteMagicLinkScreen() {
                   onPress={() => void onVerify()}
                   disabled={submitting || !link.trim()}
                   accessibilityRole="button"
-                  accessibilityLabel="Verify and sign in"
+                  accessibilityLabel={isSignupMode ? 'Verify and Continue' : 'Verify and Sign In'}
                 >
                   {submitting ? (
                     <ActivityIndicator color={colors.primaryForeground} />
                   ) : (
-                    <Text style={styles.buttonLabel}>Verify and sign in</Text>
+                    <Text style={styles.buttonLabel}>
+                      {isSignupMode ? 'Verify and Continue' : 'Verify and Sign In'}
+                    </Text>
                   )}
                 </Pressable>
               </>
@@ -186,20 +259,42 @@ export function CompleteMagicLinkScreen() {
               <Text style={styles.error} accessibilityRole="alert">
                 {errorText}
               </Text>
+            ) : resendMessage ? (
+              <Text style={styles.successText}>{resendMessage}</Text>
             ) : (
               <Text style={styles.hint}>
-                Waiting for you to tap the sign-in link in your email…
+                Waiting for you to tap the {isSignupMode ? 'verification' : 'sign-in'} link in your
+                email…
               </Text>
             )}
 
             <Pressable
-              style={styles.secondary}
-              onPress={() => void onDifferentEmail()}
-              disabled={submitting}
+              style={[
+                styles.secondary,
+                (resending || cooldownSeconds > 0) && styles.secondaryDisabled,
+              ]}
+              onPress={() => void onResend()}
+              disabled={resending || cooldownSeconds > 0 || submitting}
               accessibilityRole="button"
-              accessibilityLabel="Use a different email"
+              accessibilityLabel="Resend email link"
             >
-              <Text style={styles.secondaryLabel}>Use a different email</Text>
+              <Text style={styles.secondaryLabel}>
+                {resending
+                  ? 'Sending New Link…'
+                  : cooldownSeconds > 0
+                    ? `Resend Link in ${cooldownSeconds}s`
+                    : 'Resend Link'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={styles.secondaryCompact}
+              onPress={() => void onDifferentEmail()}
+              disabled={submitting || resending}
+              accessibilityRole="button"
+              accessibilityLabel="Use a Different Email"
+            >
+              <Text style={styles.secondaryMutedLabel}>Use a Different Email</Text>
             </Pressable>
           </View>
 
@@ -310,6 +405,13 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     color: colors.muted,
   },
+  successText: {
+    marginTop: 12,
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.forest,
+  },
   error: {
     marginTop: 12,
     fontFamily: fontFamily.manrope.regular,
@@ -341,7 +443,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 8,
   },
+  secondaryDisabled: {
+    opacity: 0.55,
+  },
+  secondaryCompact: {
+    marginTop: 4,
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
   secondaryLabel: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 14,
+    color: colors.forest,
+  },
+  secondaryMutedLabel: {
     fontFamily: fontFamily.manrope.medium,
     fontSize: 14,
     color: colors.accent,

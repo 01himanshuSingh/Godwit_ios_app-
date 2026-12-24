@@ -189,7 +189,7 @@ export function DocumentViewerScreen() {
                 : 'This file couldn’t be shown here. Try download or open in browser sheet.'}
             </Text>
             <Pressable accessibilityRole="button" onPress={onOpenSheet} style={styles.fallbackBtn}>
-              <Text style={styles.fallbackLabel}>Open in browser</Text>
+              <Text style={styles.fallbackLabel}>Open in Browser</Text>
             </Pressable>
           </View>
         ) : useNativeImage ? (

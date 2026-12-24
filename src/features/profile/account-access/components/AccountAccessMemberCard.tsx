@@ -71,7 +71,7 @@ function MemberRow({
             onPress={() => onChangeAccess?.(member)}
             style={({ pressed }) => [styles.actionPressable, pressed && styles.actionPressed]}
           >
-            <Text style={styles.actionLabel}>Change access</Text>
+            <Text style={styles.actionLabel}>Change Access</Text>
           </Pressable>
 
           <Pressable

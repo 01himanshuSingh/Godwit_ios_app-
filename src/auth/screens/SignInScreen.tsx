@@ -1,7 +1,7 @@
 /**
  * Magic-link sign-in for Godwit clients (Expo Go: paste link on complete-login).
  */
-import { useRouter, type Href } from 'expo-router';
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -72,8 +72,11 @@ function mapSendLinkError(error: unknown): string {
 export function SignInScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const params = useLocalSearchParams<{ email?: string }>();
   const { sendMagicLinkEmail, magicLinkError, clearMagicLinkError } = useAuth();
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() =>
+    typeof params.email === 'string' ? params.email.trim() : '',
+  );
   const [focused, setFocused] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -98,6 +101,11 @@ export function SignInScreen() {
     }
   }
 
+  function onGoToSignUp() {
+    clearMagicLinkError();
+    router.replace('/(auth)/sign-up' as Href);
+  }
+
   const errorText = localError ?? magicLinkError;
 
   return (
@@ -106,7 +114,7 @@ export function SignInScreen() {
 
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
           contentContainerStyle={[
@@ -169,6 +177,18 @@ export function SignInScreen() {
                 <Text style={styles.buttonLabel}>Continue</Text>
               )}
             </Pressable>
+
+            <View style={styles.switchRow}>
+              <Text style={styles.switchPrompt}>New to Godwit? </Text>
+              <Pressable
+                onPress={onGoToSignUp}
+                disabled={submitting}
+                accessibilityRole="button"
+                accessibilityLabel="Create Account"
+              >
+                <Text style={styles.switchLink}>Create Account</Text>
+              </Pressable>
+            </View>
           </View>
 
           <Text style={styles.footer}>Private access for Godwit clients only.</Text>
@@ -294,6 +314,22 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.manrope.semibold,
     fontSize: 16,
     color: colors.sand,
+  },
+  switchRow: {
+    marginTop: 18,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  switchPrompt: {
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 14,
+    color: colors.muted,
+  },
+  switchLink: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 14,
+    color: colors.forest,
   },
   footer: {
     marginTop: 28,
