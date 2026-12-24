@@ -1,3 +1,5 @@
+import * as Crypto from 'expo-crypto';
+
 import { callFn } from '@/lib/firebase/functions';
 
 import type { HotelOccupancy } from './hotelSearch';
@@ -63,6 +65,12 @@ export interface SelectedRoomRateForCheckout {
   hotelName: string;
   room: HotelRoomOption;
   rate: HotelRoomRate;
+  /** One UUID v4 per checkout attempt; regenerated whenever the user picks a new rate. */
+  idempotencyKey: string;
+}
+
+export function isPayAtPropertyRate(rate: Pick<HotelRoomRate, 'paymentModel'>): boolean {
+  return (rate.paymentModel ?? '').trim().toLowerCase() === 'pay_at_property';
 }
 
 export async function getHotelAvailability(
@@ -76,11 +84,39 @@ export async function getHotelAvailability(
 let selectedRoomRateForCheckout: SelectedRoomRateForCheckout | null = null;
 
 export function setSelectedRoomRateForCheckout(
-  selection: SelectedRoomRateForCheckout | null,
-): void {
-  selectedRoomRateForCheckout = selection;
+  selection: Omit<SelectedRoomRateForCheckout, 'idempotencyKey'> | null,
+): SelectedRoomRateForCheckout | null {
+  if (!selection) {
+    selectedRoomRateForCheckout = null;
+    return null;
+  }
+  // Always mint a fresh UUID v4 idempotencyKey when a rate is picked.
+  selectedRoomRateForCheckout = {
+    ...selection,
+    idempotencyKey: Crypto.randomUUID(),
+  };
+  return selectedRoomRateForCheckout;
 }
 
 export function getSelectedRoomRateForCheckout(): SelectedRoomRateForCheckout | null {
   return selectedRoomRateForCheckout;
+}
+
+export function getCheckoutIdempotencyKey(): string {
+  if (selectedRoomRateForCheckout?.idempotencyKey) {
+    return selectedRoomRateForCheckout.idempotencyKey;
+  }
+  return Crypto.randomUUID();
+}
+
+/** Mint a brand-new UUID v4 when a frozen quote expires (`quote_expired` / `quote_expiring_soon`). */
+export function regenerateCheckoutIdempotencyKey(): string {
+  const nextKey = Crypto.randomUUID();
+  if (selectedRoomRateForCheckout) {
+    selectedRoomRateForCheckout = {
+      ...selectedRoomRateForCheckout,
+      idempotencyKey: nextKey,
+    };
+  }
+  return nextKey;
 }

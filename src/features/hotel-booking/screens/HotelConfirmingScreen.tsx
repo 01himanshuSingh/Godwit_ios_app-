@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { WebView } from 'react-native-webview';
 
 import { getSelectedRoomRateForCheckout } from '@/features/hotel-booking/api/hotelAvailability';
 import { getGuestDetailsDraft } from '@/features/hotel-booking/api/hotelBooking';
@@ -33,7 +35,7 @@ import { requestMainTab } from '@/features/home/tabBar/mainTabSelection';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
-const POLL_INTERVAL_MS = 2000;
+const POLL_INTERVAL_MS = 4000;
 
 function formatStayDate(value?: string | null): string | null {
   if (!value) return null;
@@ -93,6 +95,12 @@ export function HotelConfirmingScreen() {
   const [order, setOrder] = useState<HotelOrderStatusResponse | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [actionUrlDismissed, setActionUrlDismissed] = useState(false);
+
+  const activePaymentActionUrl =
+    order?.state === 'requires_action' && order.paymentActionUrl?.trim()
+      ? order.paymentActionUrl.trim()
+      : null;
 
   useEffect(() => {
     if (!orderId) return;
@@ -264,6 +272,22 @@ export function HotelConfirmingScreen() {
           </View>
         ) : null}
 
+        {activePaymentActionUrl && actionUrlDismissed ? (
+          <View style={styles.actionBanner}>
+            <Text style={styles.actionBannerText}>
+              Additional card verification is required to complete your reservation.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Complete Verification"
+              onPress={() => setActionUrlDismissed(false)}
+              style={styles.actionBannerBtn}
+            >
+              <Text style={styles.actionBannerBtnText}>Complete Verification</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         <Text style={styles.footer}>
           Please keep the app open. You can also find this{'\n'}
           booking in{' '}
@@ -273,6 +297,38 @@ export function HotelConfirmingScreen() {
           .
         </Text>
       </ScrollView>
+
+      <Modal
+        visible={Boolean(activePaymentActionUrl) && !actionUrlDismissed}
+        animationType="slide"
+        onRequestClose={() => setActionUrlDismissed(true)}
+      >
+        <View style={[styles.webViewRoot, { paddingTop: insets.top }]}>
+          <View style={styles.webViewHeader}>
+            <Text style={styles.webViewTitle}>Card Verification</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close Verification"
+              onPress={() => setActionUrlDismissed(true)}
+              style={styles.webViewCloseBtn}
+            >
+              <Feather name="x" size={20} color={colors.forest} />
+            </Pressable>
+          </View>
+          {activePaymentActionUrl ? (
+            <WebView
+              source={{ uri: activePaymentActionUrl }}
+              startInLoadingState
+              renderLoading={() => (
+                <View style={styles.webViewLoading}>
+                  <ActivityIndicator size="large" color={colors.forest} />
+                </View>
+              )}
+              style={styles.webView}
+            />
+          ) : null}
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -415,5 +471,68 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.manrope.semibold,
     color: colors.forest,
     textDecorationLine: 'underline',
+  },
+  actionBanner: {
+    marginTop: 18,
+    backgroundColor: colors.card,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    padding: 16,
+    gap: 12,
+    alignItems: 'center',
+  },
+  actionBannerText: {
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.forest,
+    textAlign: 'center',
+  },
+  actionBannerBtn: {
+    backgroundColor: colors.forest,
+    borderRadius: 999,
+    paddingHorizontal: 20,
+    paddingVertical: 11,
+  },
+  actionBannerBtnText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 14,
+    color: colors.sand,
+  },
+  webViewRoot: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  webViewHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+    backgroundColor: colors.card,
+  },
+  webViewTitle: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 16,
+    color: colors.forest,
+  },
+  webViewCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webView: {
+    flex: 1,
+  },
+  webViewLoading: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.background,
   },
 });

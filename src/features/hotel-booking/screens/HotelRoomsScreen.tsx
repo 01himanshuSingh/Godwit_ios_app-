@@ -17,10 +17,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   getHotelAvailability,
+  isPayAtPropertyRate,
   setSelectedRoomRateForCheckout,
   type HotelRoomOption,
   type HotelRoomRate,
 } from '@/features/hotel-booking/api/hotelAvailability';
+import {
+  setFrozenHotelQuote,
+  setPendingHotelOrder,
+} from '@/features/hotel-booking/api/hotelPayment';
 import { getSelectedHotelForDetails } from '@/features/hotel-booking/api/hotelDetails';
 import {
   getLastHotelSearchSession,
@@ -150,6 +155,9 @@ export function HotelRoomsScreen() {
 
   const handleReserve = useCallback(
     (room: HotelRoomOption, rate: HotelRoomRate) => {
+      // Picking a rate starts a fresh checkout with a new UUID v4 idempotencyKey.
+      setFrozenHotelQuote(null);
+      setPendingHotelOrder(null);
       setSelectedRoomRateForCheckout({
         hotelId,
         hotelName,
@@ -166,7 +174,16 @@ export function HotelRoomsScreen() {
   }, [router]);
 
   const data = availabilityQuery.data;
-  const rooms = data?.rooms ?? [];
+  // Offer ONLY `paymentModel === 'pay_at_property'` rates.
+  const rooms = useMemo(() => {
+    const rawRooms = data?.rooms ?? [];
+    return rawRooms
+      .map((room) => ({
+        ...room,
+        rates: room.rates.filter(isPayAtPropertyRate),
+      }))
+      .filter((room) => room.rates.length > 0);
+  }, [data?.rooms]);
   const isEmpty = Boolean(data && (!data.hasAvailability || rooms.length === 0));
   const missingParams = !hotelId || !checkInDate || !checkOutDate;
 

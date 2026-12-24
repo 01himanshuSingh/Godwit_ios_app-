@@ -4,26 +4,42 @@ import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
 
-import { getSelectedRoomRateForCheckout } from '@/features/hotel-booking/api/hotelAvailability';
+import {
+  getCheckoutIdempotencyKey,
+  getSelectedRoomRateForCheckout,
+  regenerateCheckoutIdempotencyKey,
+} from '@/features/hotel-booking/api/hotelAvailability';
 import { getGuestDetailsDraft } from '@/features/hotel-booking/api/hotelBooking';
 import { getSelectedHotelForDetails } from '@/features/hotel-booking/api/hotelDetails';
 import {
+  extractFrozenTotalString,
+  extractHotelBookingError,
+  getFrozenHotelQuote,
   isHotelBookingConfirmed,
   isHotelOrderFailed,
   reserveHotelBooking,
   setConfirmedHotelOrder,
+  setFrozenHotelQuote,
   setPendingHotelOrder,
   shouldPollHotelReservation,
+  type HotelBookingErrorReason,
+  type HotelGuaranteeCard,
 } from '@/features/hotel-booking/api/hotelPayment';
-import { getActiveBookingQuote } from '@/features/hotel-booking/api/hotelPriceCheck';
+import {
+  getActiveBookingQuote,
+  getActiveQuoteSecondsLeft,
+} from '@/features/hotel-booking/api/hotelPriceCheck';
 import { parseRateAmount } from '@/features/hotel-booking/api/hotelSearch';
 import { HotelSearchStateCard } from '@/features/hotel-booking/components/HotelSearchStateCard';
 import { homeContentInset } from '@/features/home/layout/homeContentInset';
@@ -47,6 +63,107 @@ function formatCountdown(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function detectCardType(digits: string): { code: string; label: string } {
+  if (/^3[47]/.test(digits)) return { code: 'AX', label: 'Amex' };
+  if (/^5[1-5]|^2[2-7]/.test(digits)) return { code: 'MC', label: 'Mastercard' };
+  if (/^6(?:011|5)/.test(digits)) return { code: 'DS', label: 'Discover' };
+  if (/^3(?:0[0-5]|[68])/.test(digits)) return { code: 'DC', label: 'Diners' };
+  return { code: 'VI', label: 'Visa' };
+}
+
+function formatCardNumberDisplay(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 19);
+  return digits.replace(/(.{4})/g, '$1 ').trim();
+}
+
+function formatExpiryInput(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 4);
+  if (digits.length <= 2) return digits;
+  return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+}
+
+function splitHolderName(fullName: string): { givenName: string; surname: string } {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { givenName: 'Guest', surname: 'Holder' };
+  if (parts.length === 1) return { givenName: parts[0], surname: parts[0] };
+  return { givenName: parts[0], surname: parts.slice(1).join(' ') };
+}
+
+function parseGuaranteeCard(
+  holderName: string,
+  cardNumberRaw: string,
+  expiryRaw: string,
+  cvvRaw: string,
+  billing: {
+    line1: string;
+    city: string;
+    stateProvinceCode: string;
+    postalCode: string;
+    countryCode: string;
+  },
+): { card: HotelGuaranteeCard | null; error: string | null } {
+  const trimmedHolder = holderName.trim();
+  const digits = cardNumberRaw.replace(/\D/g, '');
+  const expMatch = expiryRaw.trim().match(/^(\d{2})\/(\d{2})$/);
+  const cvv = cvvRaw.replace(/\D/g, '');
+  const line1 = billing.line1.trim();
+  const city = billing.city.trim();
+  const stateProvinceCode = billing.stateProvinceCode.trim().toUpperCase();
+  const postalCode = billing.postalCode.trim();
+  const countryCode = billing.countryCode.trim().toUpperCase();
+
+  if (trimmedHolder.length < 2) {
+    return { card: null, error: 'Enter the cardholder name for the guarantee card.' };
+  }
+  if (digits.length < 13 || digits.length > 19) {
+    return { card: null, error: 'Enter a valid guarantee card number.' };
+  }
+  if (!expMatch) {
+    return { card: null, error: 'Enter card expiry as MM/YY.' };
+  }
+  const monthNum = Number(expMatch[1]);
+  if (monthNum < 1 || monthNum > 12) {
+    return { card: null, error: 'Enter a valid expiry month (01–12).' };
+  }
+  const fullYear = `20${expMatch[2]}`;
+  if (cvv.length < 3 || cvv.length > 4) {
+    return { card: null, error: 'Enter a valid 3- or 4-digit security code.' };
+  }
+  if (line1.length < 2) {
+    return { card: null, error: 'Enter your billing street address.' };
+  }
+  if (city.length < 2) {
+    return { card: null, error: 'Enter your billing city.' };
+  }
+  if (postalCode.length < 2) {
+    return { card: null, error: 'Enter your billing postal code.' };
+  }
+  if (!/^[A-Z]{2}$/.test(countryCode)) {
+    return { card: null, error: 'Enter a 2-letter billing country code (e.g. US, IN, GB).' };
+  }
+
+  const { code } = detectCardType(digits);
+  const { givenName, surname } = splitHolderName(trimmedHolder);
+  return {
+    error: null,
+    card: {
+      cardTypeCode: code,
+      cardNumber: digits,
+      expiryDate: `${fullYear}-${expMatch[1]}`,
+      cardSecurityCode: cvv,
+      holderGivenName: givenName,
+      holderSurname: surname,
+      billingAddress: {
+        line1,
+        city,
+        ...(stateProvinceCode ? { stateProvinceCode } : {}),
+        postalCode,
+        countryCode,
+      },
+    },
+  };
+}
+
 export function HotelReserveScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
@@ -60,27 +177,37 @@ export function HotelReserveScreen() {
   const hotelName = roomSelection?.hotelName || selectedHotel?.name || 'Hotel';
   const starCount = Math.min(5, Math.max(0, Math.round(selectedHotel?.starRating ?? 0)));
 
-  const [secondsLeft, setSecondsLeft] = useState<number>(() => {
-    if (quote?.expiresAt) {
-      const parsed = Date.parse(quote.expiresAt);
-      if (!Number.isNaN(parsed)) {
-        return Math.max(0, Math.floor((parsed - Date.now()) / 1000));
-      }
-    }
-    return quote?.expiresInSeconds ?? 0;
-  });
+  const [secondsLeft, setSecondsLeft] = useState<number>(() => getActiveQuoteSecondsLeft());
 
   useEffect(() => {
-    if (!quote?.expiresAt) return;
+    if (!quote) return;
     const interval = setInterval(() => {
-      const remaining = Math.max(0, Math.floor((Date.parse(quote.expiresAt!) - Date.now()) / 1000));
-      setSecondsLeft(remaining);
+      setSecondsLeft(getActiveQuoteSecondsLeft());
     }, 1000);
     return () => clearInterval(interval);
-  }, [quote?.expiresAt]);
+  }, [quote]);
+
+  const leadGuest = guestDetails?.rooms[0]?.guests[0];
+  const leadGuestName = leadGuest
+    ? `${leadGuest.givenName ?? ''} ${leadGuest.surname ?? ''}`.trim() || leadGuest.travellerId
+    : '';
+
+  // Guarantee card & billing address — kept strictly in component memory (never persisted or logged).
+  const [cardHolderName, setCardHolderName] = useState(leadGuestName);
+  const [cardNumber, setCardNumber] = useState('');
+  const [cardExpiry, setCardExpiry] = useState('');
+  const [cardCvv, setCardCvv] = useState('');
+  const [billingLine1, setBillingLine1] = useState('');
+  const [billingCity, setBillingCity] = useState('');
+  const [billingState, setBillingState] = useState('');
+  const [billingPostalCode, setBillingPostalCode] = useState('');
+  const [billingCountryCode, setBillingCountryCode] = useState('US');
 
   const [isReserving, setIsReserving] = useState(false);
   const [reserveError, setReserveError] = useState<string | null>(null);
+  const [reserveErrorReason, setReserveErrorReason] = useState<HotelBookingErrorReason | null>(
+    null,
+  );
 
   const currency = quote?.currency ?? quote?.priceBreakdown?.currency ?? 'USD';
   const totalRaw = quote?.priceBreakdown?.total ?? quote?.priceBreakdown?.payNow ?? quote?.total;
@@ -91,10 +218,10 @@ export function HotelReserveScreen() {
   const taxesAndFeesFormatted =
     taxesNumeric + feesNumeric > 0 ? formatMoney(taxesNumeric + feesNumeric, currency) : null;
 
-  const leadGuest = guestDetails?.rooms[0]?.guests[0];
-  const leadGuestName = leadGuest
-    ? `${leadGuest.givenName ?? ''} ${leadGuest.surname ?? ''}`.trim() || leadGuest.travellerId
-    : '';
+  const cardBrandLabel =
+    cardNumber.replace(/\D/g, '').length >= 2
+      ? detectCardType(cardNumber.replace(/\D/g, '')).label
+      : null;
 
   const checkInLabel = (() => {
     if (!quote?.checkInDate) return '—';
@@ -114,21 +241,51 @@ export function HotelReserveScreen() {
   const handleReserve = useCallback(async () => {
     if (!quote || !guestDetails || isReserving || isExpired) return;
     setReserveError(null);
+    setReserveErrorReason(null);
+
+    const parsedCard = parseGuaranteeCard(cardHolderName, cardNumber, cardExpiry, cardCvv, {
+      line1: billingLine1,
+      city: billingCity,
+      stateProvinceCode: billingState,
+      postalCode: billingPostalCode,
+      countryCode: billingCountryCode,
+    });
+    if (parsedCard.error || !parsedCard.card) {
+      setReserveError(parsedCard.error ?? 'Enter valid guarantee card details.');
+      return;
+    }
+
+    const frozen = getFrozenHotelQuote();
+    const acceptedTotal = extractFrozenTotalString(frozen, quote.total);
+    if (!acceptedTotal) {
+      setReserveError('Your locked price quote is missing. Return to review to refresh the price.');
+      setReserveErrorReason('quote_expired');
+      return;
+    }
+
     setIsReserving(true);
 
     try {
-      // Existing hotel-payment callable only — travellerId guests, no Flywire.
+      const idempotencyKey = getCheckoutIdempotencyKey();
+
+      // Exact contract: same idempotencyKey as freeze, acceptedTotal from freeze, card in memory only.
       const data = await reserveHotelBooking({
-        rateToken: roomSelection?.rate.rateToken || quote.rateToken,
-        hotelName,
-        holderContact: guestDetails.holderContact,
+        idempotencyKey,
+        acceptedTotal,
+        holderContact: {
+          email: guestDetails.holderContact.email.trim(),
+          phone: {
+            countryCode: guestDetails.holderContact.phone.countryCode.replace(/\D/g, ''),
+            number: guestDetails.holderContact.phone.number.replace(/\D/g, ''),
+          },
+        },
         rooms: guestDetails.rooms.map((room) => ({
           guests: room.guests.map((guest) => ({
             travellerId: guest.travellerId,
             type: guest.type === 'child' ? 'child' : 'adult',
           })),
         })),
-        language: 'en',
+        card: parsedCard.card,
       });
 
       setPendingHotelOrder({
@@ -145,7 +302,7 @@ export function HotelReserveScreen() {
         return;
       }
 
-      if (data.state === 'booking' || shouldPollHotelReservation(data)) {
+      if (shouldPollHotelReservation(data)) {
         router.replace({
           pathname: '/hotel-confirming',
           params: { orderId: data.orderId },
@@ -164,29 +321,52 @@ export function HotelReserveScreen() {
         data.message?.trim() || `Unexpected reserve state: ${data.state || 'unknown'}.`,
       );
     } catch (err: unknown) {
-      const errorObj = err as { code?: string; message?: string } | null;
-      const code = (errorObj?.code || '').toLowerCase();
-      const rawMessage = (errorObj?.message || '').trim();
+      const parsed = extractHotelBookingError(err);
+      // Never log card details; log only safe error reason.
       console.warn('[HotelReserve] reserveHotelBooking failed:', {
-        code: errorObj?.code,
-        message: errorObj?.message,
+        reason: parsed.reason,
       });
 
-      const missingFn =
-        code.includes('not-found') || /not found|404|NOT_FOUND|does not exist/i.test(rawMessage);
+      if (parsed.reason === 'quote_expired' || parsed.reason === 'quote_expiring_soon') {
+        regenerateCheckoutIdempotencyKey();
+        setFrozenHotelQuote(null);
+      } else if (parsed.reason === 'price_mismatch' && parsed.updatedTotal && frozen) {
+        setFrozenHotelQuote({
+          ...frozen,
+          total: parsed.updatedTotal,
+          quote: frozen.quote
+            ? { ...frozen.quote, total: parsed.updatedTotal }
+            : { total: parsed.updatedTotal },
+        });
+      }
 
-      setReserveError(
-        missingFn
-          ? 'reserveHotelBooking is not deployed on hotel-payment yet. Deploy that codebase, then try again.'
-          : rawMessage || 'Unable to reserve this room. Please try again.',
-      );
+      setReserveErrorReason(parsed.reason);
+      setReserveError(parsed.message);
     } finally {
       setIsReserving(false);
     }
-  }, [guestDetails, hotelName, isExpired, isReserving, quote, roomSelection, router]);
+  }, [
+    billingCity,
+    billingCountryCode,
+    billingLine1,
+    billingPostalCode,
+    billingState,
+    cardCvv,
+    cardExpiry,
+    cardHolderName,
+    cardNumber,
+    guestDetails,
+    isExpired,
+    isReserving,
+    quote,
+    router,
+  ]);
 
   return (
-    <View style={styles.root}>
+    <KeyboardAvoidingView
+      style={styles.root}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[styles.scrollContent, { paddingHorizontal: inset }]}
@@ -321,21 +501,226 @@ export function HotelReserveScreen() {
             </View>
 
             <View style={styles.whiteCard}>
-              <View style={styles.noticeHeaderRow}>
-                <View style={styles.lockWell}>
-                  <Feather name="calendar" size={16} color={colors.forest} />
+              <View style={styles.cardHeaderRow}>
+                <View style={styles.noticeHeaderRow}>
+                  <View style={styles.lockWell}>
+                    <Feather name="credit-card" size={16} color={colors.forest} />
+                  </View>
+                  <Text style={styles.noticeHeaderText}>Guarantee Card</Text>
                 </View>
-                <Text style={styles.noticeHeaderText}>Reserve now — settle later</Text>
+                {cardBrandLabel ? (
+                  <View style={styles.cardBrandPill}>
+                    <Text style={styles.cardBrandText}>{cardBrandLabel}</Text>
+                  </View>
+                ) : null}
               </View>
               <Text style={styles.noticeBody}>
-                We confirm the room with the hotel first. No card payment in this step.
+                Required by the property to hold your room. Payment is settled at the property.
               </Text>
+
+              <View style={styles.cardFieldGroup}>
+                <Text style={styles.cardFieldLabel}>Cardholder Name</Text>
+                <TextInput
+                  style={styles.cardInput}
+                  value={cardHolderName}
+                  onChangeText={(text) => {
+                    setCardHolderName(text);
+                    if (reserveError) setReserveError(null);
+                  }}
+                  autoCapitalize="words"
+                  autoComplete="name"
+                  editable={!isReserving}
+                  placeholder="Name on card"
+                  placeholderTextColor={colors.muted}
+                  accessibilityLabel="Cardholder Name"
+                />
+              </View>
+
+              <View style={styles.cardFieldGroup}>
+                <Text style={styles.cardFieldLabel}>Card Number</Text>
+                <TextInput
+                  style={styles.cardInput}
+                  value={cardNumber}
+                  onChangeText={(text) => {
+                    setCardNumber(formatCardNumberDisplay(text));
+                    if (reserveError) setReserveError(null);
+                  }}
+                  keyboardType="number-pad"
+                  autoComplete="cc-number"
+                  editable={!isReserving}
+                  placeholder="4242 4242 4242 4242"
+                  placeholderTextColor={colors.muted}
+                  accessibilityLabel="Card Number"
+                  maxLength={23}
+                />
+              </View>
+
+              <View style={styles.cardSplitRow}>
+                <View style={[styles.cardFieldGroup, styles.cardHalfField]}>
+                  <Text style={styles.cardFieldLabel}>Expiry (MM/YY)</Text>
+                  <TextInput
+                    style={styles.cardInput}
+                    value={cardExpiry}
+                    onChangeText={(text) => {
+                      setCardExpiry(formatExpiryInput(text));
+                      if (reserveError) setReserveError(null);
+                    }}
+                    keyboardType="number-pad"
+                    autoComplete="cc-exp"
+                    editable={!isReserving}
+                    placeholder="08/28"
+                    placeholderTextColor={colors.muted}
+                    accessibilityLabel="Card Expiry"
+                    maxLength={5}
+                  />
+                </View>
+
+                <View style={[styles.cardFieldGroup, styles.cardHalfField]}>
+                  <Text style={styles.cardFieldLabel}>CVV / CVC</Text>
+                  <TextInput
+                    style={styles.cardInput}
+                    value={cardCvv}
+                    onChangeText={(text) => {
+                      setCardCvv(text.replace(/\D/g, '').slice(0, 4));
+                      if (reserveError) setReserveError(null);
+                    }}
+                    keyboardType="number-pad"
+                    autoComplete="cc-csc"
+                    secureTextEntry
+                    editable={!isReserving}
+                    placeholder="123"
+                    placeholderTextColor={colors.muted}
+                    accessibilityLabel="Card Security Code"
+                    maxLength={4}
+                  />
+                </View>
+              </View>
+
+              <View style={styles.divider} />
+              <Text style={styles.sectionLabel}>BILLING ADDRESS</Text>
+
+              <View style={styles.cardFieldGroup}>
+                <Text style={styles.cardFieldLabel}>Street Address</Text>
+                <TextInput
+                  style={styles.cardInput}
+                  value={billingLine1}
+                  onChangeText={(text) => {
+                    setBillingLine1(text);
+                    if (reserveError) setReserveError(null);
+                  }}
+                  autoCapitalize="words"
+                  autoComplete="street-address"
+                  editable={!isReserving}
+                  placeholder="123 Main St"
+                  placeholderTextColor={colors.muted}
+                  accessibilityLabel="Billing Street Address"
+                />
+              </View>
+
+              <View style={styles.cardSplitRow}>
+                <View style={[styles.cardFieldGroup, styles.cardHalfField]}>
+                  <Text style={styles.cardFieldLabel}>City</Text>
+                  <TextInput
+                    style={styles.cardInput}
+                    value={billingCity}
+                    onChangeText={(text) => {
+                      setBillingCity(text);
+                      if (reserveError) setReserveError(null);
+                    }}
+                    autoCapitalize="words"
+                    editable={!isReserving}
+                    placeholder="Miami"
+                    placeholderTextColor={colors.muted}
+                    accessibilityLabel="Billing City"
+                  />
+                </View>
+
+                <View style={[styles.cardFieldGroup, styles.cardHalfField]}>
+                  <Text style={styles.cardFieldLabel}>State / Province</Text>
+                  <TextInput
+                    style={styles.cardInput}
+                    value={billingState}
+                    onChangeText={(text) => {
+                      setBillingState(text.toUpperCase().slice(0, 6));
+                      if (reserveError) setReserveError(null);
+                    }}
+                    autoCapitalize="characters"
+                    editable={!isReserving}
+                    placeholder="FL"
+                    placeholderTextColor={colors.muted}
+                    accessibilityLabel="Billing State or Province"
+                  />
+                </View>
+              </View>
+
+              <View style={styles.cardSplitRow}>
+                <View style={[styles.cardFieldGroup, styles.cardHalfField]}>
+                  <Text style={styles.cardFieldLabel}>Postal Code</Text>
+                  <TextInput
+                    style={styles.cardInput}
+                    value={billingPostalCode}
+                    onChangeText={(text) => {
+                      setBillingPostalCode(text);
+                      if (reserveError) setReserveError(null);
+                    }}
+                    autoComplete="postal-code"
+                    editable={!isReserving}
+                    placeholder="33131"
+                    placeholderTextColor={colors.muted}
+                    accessibilityLabel="Billing Postal Code"
+                  />
+                </View>
+
+                <View style={[styles.cardFieldGroup, styles.cardHalfField]}>
+                  <Text style={styles.cardFieldLabel}>Country (2-Letter)</Text>
+                  <TextInput
+                    style={styles.cardInput}
+                    value={billingCountryCode}
+                    onChangeText={(text) => {
+                      setBillingCountryCode(
+                        text
+                          .replace(/[^a-zA-Z]/g, '')
+                          .toUpperCase()
+                          .slice(0, 2),
+                      );
+                      if (reserveError) setReserveError(null);
+                    }}
+                    autoCapitalize="characters"
+                    editable={!isReserving}
+                    placeholder="US"
+                    placeholderTextColor={colors.muted}
+                    accessibilityLabel="Billing Country Code"
+                    maxLength={2}
+                  />
+                </View>
+              </View>
             </View>
 
             {reserveError ? (
               <View style={styles.errorBanner}>
                 <Feather name="alert-circle" size={16} color="#8B2635" />
-                <Text style={styles.errorBannerText}>{reserveError}</Text>
+                <View style={styles.errorBannerBody}>
+                  <Text style={styles.errorBannerText}>{reserveError}</Text>
+                  {reserveErrorReason === 'quote_expired' ||
+                  reserveErrorReason === 'quote_expiring_soon' ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => router.replace('/hotel-review')}
+                      style={styles.errorRecoveryBtn}
+                    >
+                      <Text style={styles.errorRecoveryText}>Refresh Price →</Text>
+                    </Pressable>
+                  ) : reserveErrorReason === 'occupancy_mismatch' ||
+                    reserveErrorReason === 'linked_traveller_required' ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => router.back()}
+                      style={styles.errorRecoveryBtn}
+                    >
+                      <Text style={styles.errorRecoveryText}>Review Guests →</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
               </View>
             ) : null}
           </>
@@ -363,10 +748,12 @@ export function HotelReserveScreen() {
               )}
             </View>
           </Pressable>
-          <Text style={styles.bottomFootnote}>No payment required to confirm the room</Text>
+          <Text style={styles.bottomFootnote}>
+            Card guarantees the reservation · Pay at property
+          </Text>
         </View>
       ) : null}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -510,6 +897,57 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
     color: colors.muted,
+  },
+  cardBrandPill: {
+    backgroundColor: '#F3EFE6',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  cardBrandText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 11,
+    color: colors.forest,
+  },
+  cardFieldGroup: {
+    gap: 6,
+    marginTop: 4,
+  },
+  cardFieldLabel: {
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 12,
+    color: colors.muted,
+  },
+  cardInput: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    backgroundColor: '#FAF9F6',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 15,
+    color: colors.forest,
+  },
+  cardSplitRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  cardHalfField: {
+    flex: 1,
+  },
+  errorBannerBody: {
+    flex: 1,
+    gap: 6,
+  },
+  errorRecoveryBtn: {
+    alignSelf: 'flex-start',
+    paddingVertical: 4,
+  },
+  errorRecoveryText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 13,
+    color: colors.forest,
   },
   errorBanner: {
     flexDirection: 'row',

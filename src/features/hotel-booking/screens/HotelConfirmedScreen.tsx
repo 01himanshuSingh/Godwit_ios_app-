@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,10 +22,14 @@ import { getSelectedRoomRateForCheckout } from '@/features/hotel-booking/api/hot
 import { getGuestDetailsDraft } from '@/features/hotel-booking/api/hotelBooking';
 import { getSelectedHotelForDetails } from '@/features/hotel-booking/api/hotelDetails';
 import {
+  cancelHotelBooking,
   getConfirmedHotelOrder,
   hotelConfirmationNumber,
+  previewHotelCancel,
   resolveHotelOrderSaleId,
+  setConfirmedHotelOrder,
   type HotelOrderStatusResponse,
+  type PreviewHotelCancelResponse,
 } from '@/features/hotel-booking/api/hotelPayment';
 import { getActiveBookingQuote } from '@/features/hotel-booking/api/hotelPriceCheck';
 import { parseRateAmount, type HotelAddress } from '@/features/hotel-booking/api/hotelSearch';
@@ -113,6 +118,12 @@ export function HotelConfirmedScreen() {
   const [voucherBusy, setVoucherBusy] = useState(false);
 
   const order: HotelOrderStatusResponse | null = getConfirmedHotelOrder();
+  const [cancelPreviewLoading, setCancelPreviewLoading] = useState(false);
+  const [cancelPreview, setCancelPreview] = useState<PreviewHotelCancelResponse | null>(null);
+  const [cancelSubmitting, setCancelSubmitting] = useState(false);
+  const [isCanceled, setIsCanceled] = useState(
+    () => order?.state === 'canceled' || order?.state === 'cancelled',
+  );
   const quote = getActiveBookingQuote();
   const guestDetails = getGuestDetailsDraft();
   const roomSelection = getSelectedRoomRateForCheckout();
@@ -240,6 +251,52 @@ export function HotelConfirmedScreen() {
   const closeToTrips = () => {
     requestMainTab('trips');
     router.replace('/');
+  };
+
+  /** Step 1 of cancel: preview cancellation fees/terms via `previewHotelCancel`. */
+  const handlePreviewCancel = async () => {
+    const orderId = order?.orderId?.trim();
+    if (!orderId || cancelPreviewLoading || isCanceled) return;
+    setCancelPreviewLoading(true);
+    try {
+      const preview = await previewHotelCancel(orderId);
+      setCancelPreview(preview);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message.replace(/^FirebaseError:\s*/i, '').trim() : '';
+      Alert.alert(
+        'Cancellation',
+        msg || 'Unable to load cancellation details right now. Please try again.',
+      );
+    } finally {
+      setCancelPreviewLoading(false);
+    }
+  };
+
+  /** Step 2 of cancel: confirm cancellation via `cancelHotelBooking`. */
+  const handleConfirmCancel = async () => {
+    const orderId = order?.orderId?.trim();
+    if (!orderId || cancelSubmitting) return;
+    setCancelSubmitting(true);
+    try {
+      const res = await cancelHotelBooking(orderId);
+      setIsCanceled(true);
+      if (order) {
+        setConfirmedHotelOrder({ ...order, state: res.state || 'canceled' });
+      }
+      setCancelPreview(null);
+      Alert.alert(
+        'Reservation Canceled',
+        res.message?.trim() || 'Your hotel reservation has been canceled.',
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message.replace(/^FirebaseError:\s*/i, '').trim() : '';
+      Alert.alert(
+        'Cancellation Failed',
+        msg || 'We could not cancel this reservation right now. Please contact Godwit.',
+      );
+    } finally {
+      setCancelSubmitting(false);
+    }
   };
 
   /** Open active trip detail for this sale (same card path as Home → View Trip). */
@@ -546,7 +603,98 @@ export function HotelConfirmedScreen() {
             <Text style={styles.secondaryButtonText}>View Trip</Text>
           </View>
         </Pressable>
+
+        {order?.orderId && !isCanceled ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Cancel Reservation"
+            disabled={cancelPreviewLoading}
+            onPress={() => void handlePreviewCancel()}
+            style={styles.cancelLinkPressable}
+          >
+            <Text style={styles.cancelLinkText}>
+              {cancelPreviewLoading ? 'Checking Cancellation Terms…' : 'Cancel Reservation'}
+            </Text>
+          </Pressable>
+        ) : isCanceled ? (
+          <View style={styles.canceledBadge}>
+            <Text style={styles.canceledBadgeText}>Reservation Canceled</Text>
+          </View>
+        ) : null}
       </View>
+
+      <Modal
+        visible={cancelPreview !== null}
+        animationType="slide"
+        transparent
+        onRequestClose={() => {
+          if (!cancelSubmitting) setCancelPreview(null);
+        }}
+      >
+        <View style={styles.cancelModalBackdrop}>
+          <View style={styles.cancelModalSheet}>
+            <Text style={styles.cancelModalTitle}>Cancel Reservation?</Text>
+            <Text style={styles.cancelModalBody}>
+              {cancelPreview?.message?.trim() ||
+                (cancelPreview?.selfServiceAllowed === false || cancelPreview?.cancellable === false
+                  ? 'Self-service cancellation is not available for this reservation. Please contact Godwit concierge.'
+                  : 'Review the cancellation details below before confirming.')}
+            </Text>
+
+            {cancelPreview?.penaltyAmount !== undefined && cancelPreview?.penaltyAmount !== null ? (
+              <View style={styles.cancelPreviewRow}>
+                <Text style={styles.cancelPreviewLabel}>Cancellation Fee</Text>
+                <Text style={styles.cancelPreviewValue}>
+                  {formatMoney(cancelPreview.penaltyAmount, cancelPreview.currency || currency)}
+                </Text>
+              </View>
+            ) : null}
+
+            {cancelPreview?.refundAmount !== undefined && cancelPreview?.refundAmount !== null ? (
+              <View style={styles.cancelPreviewRow}>
+                <Text style={styles.cancelPreviewLabel}>Refund Amount</Text>
+                <Text style={styles.cancelPreviewValue}>
+                  {formatMoney(cancelPreview.refundAmount, cancelPreview.currency || currency)}
+                </Text>
+              </View>
+            ) : null}
+
+            <View style={styles.cancelModalActions}>
+              {cancelPreview?.selfServiceAllowed === true ||
+              (cancelPreview?.selfServiceAllowed === undefined &&
+                cancelPreview?.cancellable !== false) ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Confirm Cancellation"
+                  disabled={cancelSubmitting}
+                  onPress={() => void handleConfirmCancel()}
+                >
+                  <View
+                    style={[styles.cancelConfirmBtn, cancelSubmitting && styles.primaryButtonMuted]}
+                  >
+                    {cancelSubmitting ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.cancelConfirmBtnText}>Confirm Cancellation</Text>
+                    )}
+                  </View>
+                </Pressable>
+              ) : null}
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Keep Reservation"
+                disabled={cancelSubmitting}
+                onPress={() => setCancelPreview(null)}
+              >
+                <View style={styles.secondaryButton}>
+                  <Text style={styles.secondaryButtonText}>Keep Reservation</Text>
+                </View>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -905,5 +1053,85 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.manrope.semibold,
     fontSize: 15,
     color: colors.forest,
+  },
+  cancelLinkPressable: {
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+  cancelLinkText: {
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 13,
+    color: '#8B2635',
+  },
+  canceledBadge: {
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: '#FDECEC',
+  },
+  canceledBadgeText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 13,
+    color: '#8B2635',
+  },
+  cancelModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 29, 25, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  cancelModalSheet: {
+    backgroundColor: colors.card,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 22,
+    paddingTop: 22,
+    paddingBottom: 28,
+    gap: 12,
+  },
+  cancelModalTitle: {
+    fontFamily: fontFamily.cormorant.medium,
+    fontSize: 26,
+    color: colors.forest,
+  },
+  cancelModalBody: {
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.muted,
+  },
+  cancelPreviewRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  cancelPreviewLabel: {
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 14,
+    color: colors.muted,
+  },
+  cancelPreviewValue: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 15,
+    color: colors.forest,
+  },
+  cancelModalActions: {
+    marginTop: 8,
+    gap: 10,
+  },
+  cancelConfirmBtn: {
+    backgroundColor: '#8B2635',
+    borderRadius: 999,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  cancelConfirmBtnText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 15,
+    color: '#FFFFFF',
   },
 });

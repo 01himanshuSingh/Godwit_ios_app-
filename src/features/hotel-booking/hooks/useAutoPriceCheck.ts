@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import {
+  computeQuoteSecondsLeft,
   friendlyPriceCheckError,
   isRateUnavailableError,
   isTokenExpiredError,
@@ -15,19 +16,6 @@ type AutoPriceCheckCallbacks = {
   onRateUnavailable: () => void;
 };
 
-function computeSecondsLeft(quote: HotelPriceCheckResponse): number {
-  if (typeof quote.expiresInSeconds === 'number' && quote.expiresInSeconds > 0) {
-    return Math.floor(quote.expiresInSeconds);
-  }
-  if (quote.expiresAt) {
-    const parsed = Date.parse(quote.expiresAt);
-    if (!Number.isNaN(parsed)) {
-      return Math.max(0, Math.floor((parsed - Date.now()) / 1000));
-    }
-  }
-  return 0;
-}
-
 export function useAutoPriceCheck(initialRateToken: string, callbacks: AutoPriceCheckCallbacks) {
   const [quote, setQuote] = useState<HotelPriceCheckResponse | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(0);
@@ -38,6 +26,7 @@ export function useAutoPriceCheck(initialRateToken: string, callbacks: AutoPrice
   const [tokenExpired, setTokenExpired] = useState(false);
 
   const tokenRef = useRef(initialRateToken);
+  const receivedAtMsRef = useRef<number>(0);
   const refreshingRef = useRef(false);
   const callbacksRef = useRef(callbacks);
 
@@ -45,41 +34,50 @@ export function useAutoPriceCheck(initialRateToken: string, callbacks: AutoPrice
     callbacksRef.current = callbacks;
   }, [callbacks]);
 
-  const executePriceCheck = useCallback(async (isInitial: boolean) => {
-    if (!tokenRef.current || refreshingRef.current) return;
-    refreshingRef.current = true;
-    if (!isInitial) {
-      setIsRefreshing(true);
-    }
+  const applyQuote = useCallback((data: HotelPriceCheckResponse) => {
+    const receivedAt = Date.now();
+    receivedAtMsRef.current = receivedAt;
+    tokenRef.current = data.rateToken;
+    setActiveBookingQuote(data, receivedAt);
+    setQuote(data);
+    setErrorInfo(null);
+    setRateUnavailable(false);
+    setTokenExpired(false);
+    setSecondsLeft(computeQuoteSecondsLeft(data, receivedAt, receivedAt));
 
-    try {
-      const data = await priceCheckHotel(tokenRef.current);
-      tokenRef.current = data.rateToken;
-      setActiveBookingQuote(data);
-      setQuote(data);
-      setErrorInfo(null);
-      setRateUnavailable(false);
-      setTokenExpired(false);
-      setSecondsLeft(computeSecondsLeft(data));
-
-      if (data.hasPriceChanged) {
-        callbacksRef.current.onPriceChanged(data.total, data.currency);
-      }
-    } catch (err: unknown) {
-      if (isRateUnavailableError(err)) {
-        setRateUnavailable(true);
-        callbacksRef.current.onRateUnavailable();
-      } else if (isTokenExpiredError(err)) {
-        setTokenExpired(true);
-      } else {
-        setErrorInfo(friendlyPriceCheckError(err));
-      }
-    } finally {
-      refreshingRef.current = false;
-      setLoading(false);
-      setIsRefreshing(false);
+    if (data.hasPriceChanged) {
+      callbacksRef.current.onPriceChanged(data.total, data.currency);
     }
   }, []);
+
+  const executePriceCheck = useCallback(
+    async (isInitial: boolean) => {
+      if (!tokenRef.current || refreshingRef.current) return;
+      refreshingRef.current = true;
+      if (!isInitial) {
+        setIsRefreshing(true);
+      }
+
+      try {
+        const data = await priceCheckHotel(tokenRef.current);
+        applyQuote(data);
+      } catch (err: unknown) {
+        if (isRateUnavailableError(err)) {
+          setRateUnavailable(true);
+          callbacksRef.current.onRateUnavailable();
+        } else if (isTokenExpiredError(err)) {
+          setTokenExpired(true);
+        } else {
+          setErrorInfo(friendlyPriceCheckError(err));
+        }
+      } finally {
+        refreshingRef.current = false;
+        setLoading(false);
+        setIsRefreshing(false);
+      }
+    },
+    [applyQuote],
+  );
 
   // 1. Initial price-check on mount
   useEffect(() => {
@@ -92,16 +90,7 @@ export function useAutoPriceCheck(initialRateToken: string, callbacks: AutoPrice
       try {
         const data = await priceCheckHotel(initialRateToken);
         if (cancelled) return;
-        tokenRef.current = data.rateToken;
-        setActiveBookingQuote(data);
-        setQuote(data);
-        setErrorInfo(null);
-        setRateUnavailable(false);
-        setTokenExpired(false);
-        setSecondsLeft(computeSecondsLeft(data));
-        if (data.hasPriceChanged) {
-          callbacksRef.current.onPriceChanged(data.total, data.currency);
-        }
+        applyQuote(data);
       } catch (err: unknown) {
         if (cancelled) return;
         if (isRateUnavailableError(err)) {
@@ -124,33 +113,29 @@ export function useAutoPriceCheck(initialRateToken: string, callbacks: AutoPrice
     return () => {
       cancelled = true;
     };
-  }, [initialRateToken]);
+  }, [initialRateToken, applyQuote]);
 
-  // 2. Countdown timer + auto-refresh once at T - buffer (default 30s)
+  // 2. Countdown timer derived from `expiresInSeconds` + `refreshPolicy` (not device clock vs expiresAt)
   useEffect(() => {
     if (!quote || rateUnavailable || tokenExpired) return;
     const buffer = quote.refreshPolicy?.autoRefreshBeforeExpirySeconds ?? 30;
     const interval = setInterval(() => {
+      const remaining = computeQuoteSecondsLeft(quote, receivedAtMsRef.current);
       setSecondsLeft((prev) => {
-        if (prev <= 0) return 0;
-        const next = prev - 1;
-        if (prev > buffer && next === buffer) {
+        if (prev > buffer && remaining <= buffer) {
           void executePriceCheck(false);
         }
-        return next;
+        return remaining;
       });
     }, 1000);
     return () => clearInterval(interval);
   }, [quote, rateUnavailable, tokenExpired, executePriceCheck]);
 
-  // 3. Auto-refresh on app resume if near/past expiry
+  // 3. Auto-refresh on app resume using elapsed time against `expiresInSeconds`
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && quote?.expiresAt && !rateUnavailable && !tokenExpired) {
-        const remaining = Math.max(
-          0,
-          Math.floor((Date.parse(quote.expiresAt) - Date.now()) / 1000),
-        );
+      if (state === 'active' && quote && !rateUnavailable && !tokenExpired) {
+        const remaining = computeQuoteSecondsLeft(quote, receivedAtMsRef.current);
         const buffer = quote.refreshPolicy?.autoRefreshBeforeExpirySeconds ?? 30;
         if (remaining <= buffer) {
           void executePriceCheck(false);

@@ -3,7 +3,7 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { differenceInCalendarDays, format, isValid, parseISO } from 'date-fns';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -14,8 +14,19 @@ import {
   View,
 } from 'react-native';
 
-import { getSelectedRoomRateForCheckout } from '@/features/hotel-booking/api/hotelAvailability';
+import {
+  getCheckoutIdempotencyKey,
+  getSelectedRoomRateForCheckout,
+  regenerateCheckoutIdempotencyKey,
+} from '@/features/hotel-booking/api/hotelAvailability';
 import { getSelectedHotelForDetails } from '@/features/hotel-booking/api/hotelDetails';
+import {
+  extractFrozenTotalString,
+  extractHotelBookingError,
+  freezeHotelQuote,
+  setFrozenHotelQuote,
+} from '@/features/hotel-booking/api/hotelPayment';
+import { setActiveBookingQuote } from '@/features/hotel-booking/api/hotelPriceCheck';
 import { parseRateAmount } from '@/features/hotel-booking/api/hotelSearch';
 import { HotelSearchStateCard } from '@/features/hotel-booking/components/HotelSearchStateCard';
 import { PriceUpdatedSheet } from '@/features/hotel-booking/components/PriceUpdatedSheet';
@@ -59,6 +70,8 @@ export function HotelReviewScreen() {
   const [priceUpdatedModal, setPriceUpdatedModal] = useState<{
     newTotalFormatted: string;
   } | null>(null);
+  const [isFreezing, setIsFreezing] = useState(false);
+  const [freezeError, setFreezeError] = useState<string | null>(null);
 
   const handlePriceChanged = (newTotal: string, currency: string) => {
     setPriceUpdatedModal({
@@ -110,10 +123,56 @@ export function HotelReviewScreen() {
   const starCount = Math.min(5, Math.max(0, Math.round(selectedHotel?.starRating ?? 0)));
   const propertyType = (selectedHotel?.propertyType ?? '').trim().toUpperCase();
 
-  const handleContinueToGuests = useCallback(() => {
-    if (!quote) return;
-    router.push('/hotel-guests');
-  }, [quote, router]);
+  async function handleContinueToGuests() {
+    if (!quote || isFreezing) return;
+    setFreezeError(null);
+    setIsFreezing(true);
+    try {
+      const idempotencyKey = getCheckoutIdempotencyKey();
+      const frozen = await freezeHotelQuote({
+        rateToken: quote.rateToken,
+        idempotencyKey,
+        hotelName,
+      });
+      setFrozenHotelQuote(frozen);
+      const frozenTotal = extractFrozenTotalString(frozen, quote.total);
+      const frozenExpiresIn =
+        typeof frozen.expiresInSeconds === 'number' && frozen.expiresInSeconds > 0
+          ? frozen.expiresInSeconds
+          : typeof frozen.quote?.expiresInSeconds === 'number' && frozen.quote.expiresInSeconds > 0
+            ? frozen.quote.expiresInSeconds
+            : quote.expiresInSeconds;
+
+      setActiveBookingQuote({
+        ...quote,
+        rateToken: frozen.rateToken || quote.rateToken,
+        total: frozenTotal || quote.total,
+        expiresAt: frozen.expiresAt ?? frozen.quote?.expiresAt ?? quote.expiresAt,
+        expiresInSeconds: frozenExpiresIn,
+      });
+      router.push('/hotel-guests');
+    } catch (err: unknown) {
+      const parsed = extractHotelBookingError(err);
+      if (parsed.reason === 'quote_expired' || parsed.reason === 'quote_expiring_soon') {
+        regenerateCheckoutIdempotencyKey();
+        setFrozenHotelQuote(null);
+        setFreezeError(parsed.message);
+        refreshNow();
+      } else if (parsed.reason === 'price_mismatch' && parsed.updatedTotal) {
+        setPriceUpdatedModal({
+          newTotalFormatted: formatMoney(
+            parsed.updatedTotal,
+            parsed.updatedCurrency || quote.currency || 'USD',
+          ),
+        });
+        setFreezeError(parsed.message);
+      } else {
+        setFreezeError(parsed.message);
+      }
+    } finally {
+      setIsFreezing(false);
+    }
+  }
 
   if (loading) {
     return <ScreenBootLoader accessibilityLabel="Confirming room price" />;
@@ -375,14 +434,29 @@ export function HotelReviewScreen() {
             <Text style={styles.bottomTotalValue}>{totalFormatted}</Text>
           </View>
 
+          {freezeError ? (
+            <Text style={styles.freezeErrorText} accessibilityRole="alert">
+              {freezeError}
+            </Text>
+          ) : null}
+
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={isExpired ? 'Refresh Price' : 'Continue To Guest Details'}
-            disabled={isRefreshing}
-            onPress={isExpired ? refreshNow : handleContinueToGuests}
+            disabled={isRefreshing || isFreezing}
+            onPress={() => {
+              if (isExpired) {
+                setFreezeError(null);
+                refreshNow();
+              } else {
+                void handleContinueToGuests();
+              }
+            }}
           >
-            <View style={[styles.ctaButton, isRefreshing && styles.ctaButtonDisabled]}>
-              {isRefreshing ? (
+            <View
+              style={[styles.ctaButton, (isRefreshing || isFreezing) && styles.ctaButtonDisabled]}
+            >
+              {isRefreshing || isFreezing ? (
                 <ActivityIndicator size="small" color={colors.sand} />
               ) : (
                 <Text style={styles.ctaButtonText}>
@@ -706,6 +780,12 @@ const styles = StyleSheet.create({
     fontSize: 24,
     lineHeight: 26,
     color: colors.forest,
+  },
+  freezeErrorText: {
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#8B4A3F',
   },
   ctaButton: {
     backgroundColor: colors.forest,

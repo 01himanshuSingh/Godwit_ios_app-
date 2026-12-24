@@ -1,45 +1,15 @@
 import * as Crypto from 'expo-crypto';
 
+import { getFirebaseAuth } from '@/lib/firebase/firebaseAuth';
 import { callFn } from '@/lib/firebase/functions';
 
-import type { HotelHolderContact } from './hotelBooking';
+import type { HotelBillingAddress, HotelHolderContact } from './hotelBooking';
 
-export interface PrepareHotelCheckoutGuest {
+export type HotelBookingChannel = 'mobile_app';
+
+export interface ReserveHotelBookingGuest {
   travellerId: string;
   type: 'adult' | 'child';
-}
-
-export interface PrepareHotelCheckoutParams {
-  rateToken: string;
-  hotelName?: string;
-  holderContact: HotelHolderContact;
-  rooms: {
-    guests: PrepareHotelCheckoutGuest[];
-  }[];
-  language?: string;
-}
-
-export interface PrepareHotelCheckoutResponse {
-  orderId: string;
-  requestId?: string;
-  state?: string;
-  bookingReference?: string | null;
-}
-
-export interface FlywireSessionResponse {
-  orderId?: string;
-  amountCents: number;
-  currency?: string;
-  frontendConfig: {
-    sdkUrl: string;
-    clientId: string;
-    portalCode: string;
-  };
-  session: {
-    id: string;
-    runId: string;
-    runToken: string;
-  };
 }
 
 export interface HotelOrderConfirmation {
@@ -63,6 +33,7 @@ export interface HotelOrderQuoteSummary {
   total?: string | number | null;
   amountCents?: number | null;
   expiresAt?: string | null;
+  expiresInSeconds?: number | null;
   cancellationPolicy?: unknown | null;
 }
 
@@ -86,8 +57,10 @@ export interface HotelOrderStatusResponse {
   state:
     | 'pending'
     | 'quoted'
+    | 'frozen'
     | 'payment_pending'
     | 'processing'
+    | 'requires_action'
     | 'paid'
     | 'booking'
     | 'confirmed'
@@ -95,10 +68,13 @@ export interface HotelOrderStatusResponse {
     | 'refunded'
     | 'failed'
     | 'canceled'
+    | 'cancelled'
     | string;
   provider?: string | null;
   shouldPoll?: boolean;
   paymentStatus?: string | null;
+  /** 3DS / challenge URL when `state === 'requires_action'`. */
+  paymentActionUrl?: string | null;
   quote?: HotelOrderQuoteSummary | null;
   confirmation?: HotelOrderConfirmation | null;
   confirmationNumber?: string | null;
@@ -118,24 +94,183 @@ export interface HotelOrderStatusResponse {
   message?: string | null;
 }
 
-/** Client payload for deployed hotel-payment callable `reserveHotelBooking`. */
-export type ReserveHotelBookingGuest = PrepareHotelCheckoutGuest;
-
-export interface ReserveHotelBookingParams {
+/**
+ * Freeze quote callable (`freezeHotelQuote`) — auth required.
+ * Never send uid, clientId, adminId, price, or IP.
+ */
+export interface FreezeHotelQuoteParams {
   rateToken: string;
-  hotelName?: string;
+  idempotencyKey: string;
+  hotelName: string;
+  bookingChannel: HotelBookingChannel;
+}
+
+export interface FreezeHotelQuoteResponse {
+  requestId?: string;
+  orderId: string;
+  state?: string;
+  rateToken?: string;
+  quote?: HotelOrderQuoteSummary | null;
+  expiresAt?: string | null;
+  expiresInSeconds?: number | null;
+  total?: string | number | null;
+  currency?: string | null;
+  message?: string | null;
+}
+
+/** Pay-at-Property guarantee card — keep in memory only, never log or persist. */
+export interface HotelGuaranteeCard {
+  cardTypeCode: string; // "VI", "MC", "AX", "DC", "DS"
+  cardNumber: string; // digits only
+  expiryDate: string; // "YYYY-MM"
+  cardSecurityCode: string;
+  holderGivenName: string;
+  holderSurname: string;
+  billingAddress: HotelBillingAddress;
+}
+
+/** Client payload for deployed hotel-payment callable `reserveHotelBooking`. */
+export interface ReserveHotelBookingParams {
+  idempotencyKey: string;
+  /** Exact total string from `freezeHotelQuote` (e.g. "230.00"). */
+  acceptedTotal: string;
+  bookingChannel: HotelBookingChannel;
   holderContact: HotelHolderContact;
   rooms: {
     guests: ReserveHotelBookingGuest[];
   }[];
-  language?: string;
+  card: HotelGuaranteeCard;
 }
 
 export type ReserveHotelBookingResponse = HotelOrderStatusResponse;
 
+export interface PreviewHotelCancelResponse {
+  requestId?: string;
+  orderId?: string;
+  selfServiceAllowed?: boolean;
+  cancellable?: boolean;
+  isRefundable?: boolean;
+  penaltyAmount?: string | number | null;
+  refundAmount?: string | number | null;
+  currency?: string | null;
+  freeCancellationUntil?: string | null;
+  message?: string | null;
+}
+
+export interface CancelHotelBookingParams {
+  orderId: string;
+  bookingChannel: HotelBookingChannel;
+  reason?: string;
+}
+
+export interface CancelHotelBookingResponse {
+  requestId?: string;
+  ok?: boolean;
+  orderId?: string;
+  state?: string;
+  status?: string;
+  cancellationId?: string | null;
+  message?: string | null;
+}
+
 export interface PendingHotelOrder {
   orderId: string;
   bookingReference?: string | null;
+}
+
+export type HotelBookingErrorReason =
+  | 'payment_model_not_allowed'
+  | 'quote_expired'
+  | 'quote_expiring_soon'
+  | 'price_mismatch'
+  | 'occupancy_mismatch'
+  | 'linked_traveller_required'
+  | string;
+
+export interface ParsedHotelBookingError {
+  reason: HotelBookingErrorReason | null;
+  message: string;
+  updatedTotal?: string | null;
+  updatedCurrency?: string | null;
+}
+
+export function extractHotelBookingError(err: unknown): ParsedHotelBookingError {
+  const errObj = err as {
+    code?: string;
+    message?: string;
+    details?: Record<string, unknown> | null;
+  } | null;
+
+  const details = errObj?.details && typeof errObj.details === 'object' ? errObj.details : null;
+  const reason =
+    typeof details?.reason === 'string' && details.reason.trim()
+      ? details.reason.trim().toLowerCase()
+      : null;
+
+  const updatedTotalRaw =
+    details?.expectedTotal ?? details?.newTotal ?? details?.currentTotal ?? details?.total;
+  const updatedTotal =
+    typeof updatedTotalRaw === 'string' || typeof updatedTotalRaw === 'number'
+      ? String(updatedTotalRaw)
+      : null;
+  const updatedCurrency =
+    typeof details?.currency === 'string' && details.currency.trim()
+      ? details.currency.trim()
+      : null;
+
+  const rawMessage = (errObj?.message || '').replace(/^FirebaseError:\s*/i, '').trim();
+
+  switch (reason) {
+    case 'payment_model_not_allowed':
+      return {
+        reason,
+        message: 'This rate is not pay-at-property. Please select a Pay-at-Property rate.',
+      };
+    case 'quote_expired':
+    case 'quote_expiring_soon':
+      return {
+        reason,
+        message: 'Your locked price has expired. Return to review to refresh the price.',
+      };
+    case 'price_mismatch':
+      return {
+        reason,
+        updatedTotal,
+        updatedCurrency,
+        message: updatedTotal
+          ? `The room price updated to ${updatedCurrency ? `${updatedCurrency} ` : ''}${updatedTotal}. Review the updated total before confirming.`
+          : 'The room price changed. Please return to review to confirm the updated total.',
+      };
+    case 'occupancy_mismatch':
+      return {
+        reason,
+        message:
+          'Guest counts do not match the selected room occupancy. Please update your guests.',
+      };
+    case 'linked_traveller_required':
+      return {
+        reason,
+        message: 'Please select guests from your linked travellers list.',
+      };
+    default:
+      return {
+        reason,
+        updatedTotal,
+        updatedCurrency,
+        message: rawMessage || 'Unable to complete this action. Please try again.',
+      };
+  }
+}
+
+export function extractFrozenTotalString(
+  frozen: FreezeHotelQuoteResponse | null | undefined,
+  fallbackTotal?: string | number | null,
+): string {
+  const raw = frozen?.quote?.total ?? frozen?.total ?? fallbackTotal ?? '';
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw.toFixed(2);
+  }
+  return typeof raw === 'string' ? raw.trim() : '';
 }
 
 export function hotelConfirmationNumber(
@@ -169,6 +304,7 @@ export function isHotelBookingConfirmed(
   order: HotelOrderStatusResponse | null | undefined,
 ): boolean {
   if (!order) return false;
+  if (order.state === 'canceled' || order.state === 'cancelled') return false;
   const confirmationStatus = (order.confirmation?.status || '').trim().toLowerCase();
   if (order.state === 'confirmed' || confirmationStatus === 'confirmed') return true;
   return Boolean(hotelConfirmationNumber(order));
@@ -180,7 +316,8 @@ export function isHotelOrderFailed(order: HotelOrderStatusResponse | null | unde
     order.state === 'failed' ||
     order.state === 'failed_refunding' ||
     order.state === 'refunded' ||
-    order.state === 'canceled'
+    order.state === 'canceled' ||
+    order.state === 'cancelled'
   );
 }
 
@@ -188,42 +325,66 @@ export function isHotelOrderTerminal(order: HotelOrderStatusResponse): boolean {
   return isHotelBookingConfirmed(order) || isHotelOrderFailed(order);
 }
 
-/** Poll only while hotel is still confirming the reserve. */
+/**
+ * Poll `getHotelOrderStatus({ orderId, refresh: true })` every 3–5s while `shouldPoll` is true
+ * or state is `processing`, `requires_action`, or `booking`.
+ */
 export function shouldPollHotelReservation(
   order: HotelOrderStatusResponse | null | undefined,
 ): boolean {
   if (!order) return false;
   if (isHotelOrderTerminal(order)) return false;
-  return order.state === 'booking' || order.shouldPoll === true;
-}
-
-/** @deprecated Pay path — kept for non-hotel modules; hotel flow uses reserveHotelBooking. */
-export async function prepareHotelCheckout(
-  payload: PrepareHotelCheckoutParams,
-): Promise<PrepareHotelCheckoutResponse> {
-  const fn = callFn<PrepareHotelCheckoutParams, PrepareHotelCheckoutResponse>(
-    'prepareHotelCheckout',
+  return (
+    order.shouldPoll === true ||
+    order.state === 'processing' ||
+    order.state === 'requires_action' ||
+    order.state === 'booking'
   );
-  const { data } = await fn(payload);
-  return data;
 }
 
-/** @deprecated Pay path — hotel Phase 1 does not open Flywire. */
-export async function createPaymentSession(orderId: string): Promise<FlywireSessionResponse> {
-  const fn = callFn<{ orderId: string }, FlywireSessionResponse>('createPaymentSession');
-  const { data } = await fn({ orderId });
+async function ensureSignedInIdToken(): Promise<void> {
+  const currentUser = getFirebaseAuth().currentUser;
+  if (!currentUser) {
+    throw new Error('Please sign in to continue with your hotel reservation.');
+  }
+  await currentUser.getIdToken();
+}
+
+/**
+ * Freeze the reviewed hotel quote with the checkout's `idempotencyKey` (auth required).
+ * Same key on freeze + reserve guarantees the same `orderId` (double-tap safe).
+ */
+export async function freezeHotelQuote(
+  payload: Omit<FreezeHotelQuoteParams, 'bookingChannel'>,
+): Promise<FreezeHotelQuoteResponse> {
+  await ensureSignedInIdToken();
+  const fn = callFn<FreezeHotelQuoteParams, FreezeHotelQuoteResponse>('freezeHotelQuote');
+  const { data } = await fn({
+    rateToken: payload.rateToken,
+    idempotencyKey: payload.idempotencyKey,
+    hotelName: payload.hotelName,
+    bookingChannel: 'mobile_app',
+  });
   return data;
 }
 
 /**
- * Phase 1 hotel reserve (no Flywire).
- * Calls existing Cloud Function `reserveHotelBooking` in hotel-payment.
+ * Pay-at-Property hotel reservation with linked travellers + guarantee card (auth required).
+ * Calls `reserveHotelBooking` in hotel-payment. Never logs or persists card details.
  */
 export async function reserveHotelBooking(
-  payload: ReserveHotelBookingParams,
+  payload: Omit<ReserveHotelBookingParams, 'bookingChannel'>,
 ): Promise<ReserveHotelBookingResponse> {
+  await ensureSignedInIdToken();
   const fn = callFn<ReserveHotelBookingParams, ReserveHotelBookingResponse>('reserveHotelBooking');
-  const { data } = await fn(payload);
+  const { data } = await fn({
+    idempotencyKey: payload.idempotencyKey,
+    acceptedTotal: payload.acceptedTotal,
+    bookingChannel: 'mobile_app',
+    holderContact: payload.holderContact,
+    rooms: payload.rooms,
+    card: payload.card,
+  });
   return data;
 }
 
@@ -231,6 +392,7 @@ export async function getHotelOrderStatus(
   orderId: string,
   refresh = true,
 ): Promise<HotelOrderStatusResponse> {
+  await ensureSignedInIdToken();
   const fn = callFn<{ orderId: string; refresh: boolean }, HotelOrderStatusResponse>(
     'getHotelOrderStatus',
   );
@@ -238,8 +400,38 @@ export async function getHotelOrderStatus(
   return data;
 }
 
+export async function previewHotelCancel(orderId: string): Promise<PreviewHotelCancelResponse> {
+  await ensureSignedInIdToken();
+  const fn = callFn<{ orderId: string }, PreviewHotelCancelResponse>('previewHotelCancel');
+  const { data } = await fn({ orderId });
+  return data;
+}
+
+export async function cancelHotelBooking(
+  orderId: string,
+  reason = 'Plans changed',
+): Promise<CancelHotelBookingResponse> {
+  await ensureSignedInIdToken();
+  const fn = callFn<CancelHotelBookingParams, CancelHotelBookingResponse>('cancelHotelBooking');
+  const { data } = await fn({
+    orderId,
+    bookingChannel: 'mobile_app',
+    reason,
+  });
+  return data;
+}
+
+let frozenHotelQuote: FreezeHotelQuoteResponse | null = null;
 let confirmedHotelOrder: HotelOrderStatusResponse | null = null;
 let pendingHotelOrder: PendingHotelOrder | null = null;
+
+export function setFrozenHotelQuote(quote: FreezeHotelQuoteResponse | null): void {
+  frozenHotelQuote = quote;
+}
+
+export function getFrozenHotelQuote(): FreezeHotelQuoteResponse | null {
+  return frozenHotelQuote;
+}
 
 export function setPendingHotelOrder(order: PendingHotelOrder | null): void {
   pendingHotelOrder = order;

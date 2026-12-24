@@ -86,11 +86,42 @@ export function friendlyPriceCheckError(err: unknown): { title: string; subtitle
 }
 
 let activeBookingQuote: HotelPriceCheckResponse | null = null;
+let activeQuoteReceivedAtMs = 0;
 
-export function setActiveBookingQuote(quote: HotelPriceCheckResponse | null): void {
+/**
+ * Compute remaining quote lifetime from server-provided `expiresInSeconds`
+ * and local elapsed time (immune to device clock skew).
+ */
+export function computeQuoteSecondsLeft(
+  quote: Pick<HotelPriceCheckResponse, 'expiresInSeconds'> | null | undefined,
+  receivedAtMs: number,
+  nowMs: number = Date.now(),
+): number {
+  if (!quote) return 0;
+  const ttl = quote.expiresInSeconds;
+  if (typeof ttl === 'number' && Number.isFinite(ttl) && ttl > 0) {
+    const elapsedSeconds = Math.max(0, Math.floor((nowMs - receivedAtMs) / 1000));
+    return Math.max(0, Math.floor(ttl) - elapsedSeconds);
+  }
+  return 0;
+}
+
+export function setActiveBookingQuote(
+  quote: HotelPriceCheckResponse | null,
+  receivedAtMs: number = Date.now(),
+): void {
   activeBookingQuote = quote;
+  activeQuoteReceivedAtMs = quote ? receivedAtMs : 0;
 }
 
 export function getActiveBookingQuote(): HotelPriceCheckResponse | null {
   return activeBookingQuote;
+}
+
+export function getActiveQuoteReceivedAtMs(): number {
+  return activeQuoteReceivedAtMs;
+}
+
+export function getActiveQuoteSecondsLeft(nowMs: number = Date.now()): number {
+  return computeQuoteSecondsLeft(activeBookingQuote, activeQuoteReceivedAtMs, nowMs);
 }

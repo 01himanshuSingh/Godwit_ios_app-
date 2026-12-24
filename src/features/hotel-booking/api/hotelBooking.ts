@@ -1,10 +1,8 @@
-import { callFn } from '@/lib/firebase/functions';
-
 import type { HotelRateCancellationPolicy, HotelRatePriceBreakdown } from './hotelAvailability';
 import type { HotelAddress, HotelLocation } from './hotelSearch';
 
 export interface HotelHolderPhone {
-  countryCode: string; // digits without "+", e.g. "55" or "1"
+  countryCode: string; // digits without "+", e.g. "91" or "1"
   number: string; // digits only
 }
 
@@ -31,34 +29,6 @@ export interface HotelBillingAddress {
   stateProvinceCode?: string;
   postalCode: string;
   countryCode: string;
-}
-
-export interface HotelBookingCardPayment {
-  type: 'customer_card';
-  card: {
-    cardTypeCode: string; // e.g. "VI", "MC", "AX"
-    cardNumber: string;
-    expiryDate: string; // YYYY-MM
-    cardSecurityCode: string;
-    holderGivenName: string;
-    holderSurname: string;
-    billingAddress: HotelBillingAddress;
-  };
-}
-
-export interface HotelBookingAgencyPayment {
-  type: 'agency' | 'credit' | 'deposit';
-}
-
-export type HotelBookingPayment = HotelBookingCardPayment | HotelBookingAgencyPayment;
-
-export interface CreateHotelBookingParams {
-  rateToken: string;
-  holderContact: HotelHolderContact;
-  rooms: HotelBookingRoom[];
-  payment: HotelBookingPayment;
-  language?: string;
-  specialInstruction?: string;
 }
 
 export interface HotelBookingConfirmationResponse {
@@ -96,16 +66,6 @@ export interface HotelGuestDetailsDraft {
   holderContact: HotelHolderContact;
   rooms: HotelBookingRoom[];
   acceptedTerms: boolean;
-}
-
-export async function createHotelBooking(
-  params: CreateHotelBookingParams,
-): Promise<HotelBookingConfirmationResponse> {
-  const fn = callFn<CreateHotelBookingParams, HotelBookingConfirmationResponse>(
-    'createHotelBooking',
-  );
-  const { data } = await fn(params);
-  return data;
 }
 
 let guestDetailsDraft: HotelGuestDetailsDraft | null = null;

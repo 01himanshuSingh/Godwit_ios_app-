@@ -23,7 +23,10 @@ import {
   linkedTravellerDisplayName,
   type LinkedTraveller,
 } from '@/features/hotel-booking/api/linkedTravellers';
-import { getActiveBookingQuote } from '@/features/hotel-booking/api/hotelPriceCheck';
+import {
+  getActiveBookingQuote,
+  getActiveQuoteSecondsLeft,
+} from '@/features/hotel-booking/api/hotelPriceCheck';
 import { HotelSearchStateCard } from '@/features/hotel-booking/components/HotelSearchStateCard';
 import { useLinkedTravellers } from '@/features/hotel-booking/hooks/useLinkedTravellers';
 import { homeContentInset } from '@/features/home/layout/homeContentInset';
@@ -95,24 +98,15 @@ export function HotelGuestsScreen() {
   const travellers = travellersQuery.travellers;
   const adultTravellers = travellers.filter((t) => t.type !== 'child');
 
-  const [secondsLeft, setSecondsLeft] = useState<number>(() => {
-    if (quote?.expiresAt) {
-      const parsed = Date.parse(quote.expiresAt);
-      if (!Number.isNaN(parsed)) {
-        return Math.max(0, Math.floor((parsed - Date.now()) / 1000));
-      }
-    }
-    return quote?.expiresInSeconds ?? 0;
-  });
+  const [secondsLeft, setSecondsLeft] = useState<number>(() => getActiveQuoteSecondsLeft());
 
   useEffect(() => {
-    if (!quote?.expiresAt) return;
+    if (!quote) return;
     const interval = setInterval(() => {
-      const remaining = Math.max(0, Math.floor((Date.parse(quote.expiresAt!) - Date.now()) / 1000));
-      setSecondsLeft(remaining);
+      setSecondsLeft(getActiveQuoteSecondsLeft());
     }, 1000);
     return () => clearInterval(interval);
-  }, [quote?.expiresAt]);
+  }, [quote]);
 
   const { profile: sessionProfile, isHydrating: isProfileHydrating } = useActiveClientProfile();
   const adminId = sessionProfile?.adminId?.trim() ?? '';
