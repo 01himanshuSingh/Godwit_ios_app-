@@ -7,22 +7,16 @@ import { useState } from 'react';
 import {
   ActivityIndicator,
   LayoutAnimation,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
-  UIManager,
   View,
 } from 'react-native';
 
 import type { TravellerAirlinePrefField, TravellerAirlinePrefs } from '@/lib/firebase/customers';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
-
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
 
 type AirlinesCardProps = {
   airlinePrefs: TravellerAirlinePrefs;

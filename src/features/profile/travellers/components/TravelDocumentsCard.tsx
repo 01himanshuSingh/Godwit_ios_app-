@@ -4,24 +4,12 @@
  */
 import Feather from '@expo/vector-icons/Feather';
 import { useMemo, useState } from 'react';
-import {
-  LayoutAnimation,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  UIManager,
-  View,
-} from 'react-native';
+import { LayoutAnimation, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { TravelDocItem, TravelDocStatus, TravellerTravelDocs } from '@/lib/firebase/customers';
 import { openDocumentInApp } from '@/lib/documents/documentFileActions';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
-
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
 
 type TravelDocumentsCardProps = {
   travelDocs: TravellerTravelDocs;

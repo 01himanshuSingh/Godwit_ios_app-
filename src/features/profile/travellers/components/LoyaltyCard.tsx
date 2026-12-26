@@ -5,23 +5,11 @@
  */
 import Feather from '@expo/vector-icons/Feather';
 import { useState } from 'react';
-import {
-  LayoutAnimation,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  UIManager,
-  View,
-} from 'react-native';
+import { LayoutAnimation, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { TravellerLoyalty, TravellerLoyaltyRow } from '@/lib/firebase/customers';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
-
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
 
 type LoyaltyCardProps = {
   loyalty: TravellerLoyalty;
