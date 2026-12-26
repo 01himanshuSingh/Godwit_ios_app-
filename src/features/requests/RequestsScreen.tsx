@@ -70,7 +70,7 @@ export function RequestsScreen({ onBack }: RequestsScreenProps) {
 
   return (
     <ProfileSectionShell
-      title="What can we arrange?"
+      title="What Can We Arrange?"
       subtitle="Choose a starting point. We'll take care of the detail."
       backLabel="Requests"
       onBack={onBack}

@@ -85,7 +85,7 @@ export function AccountStatementSheet({ visible, onClose }: AccountStatementShee
             style={[styles.title, { fontSize: layout.titleSize, lineHeight: layout.titleLine }]}
             accessibilityRole="header"
           >
-            Account statement
+            Account Statement
           </Text>
           <Text style={[styles.body, { fontSize: layout.bodySize, lineHeight: layout.bodyLine }]}>
             Your Godwit account statement will be available here soon.

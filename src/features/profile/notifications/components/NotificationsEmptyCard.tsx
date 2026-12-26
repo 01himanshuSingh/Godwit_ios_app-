@@ -51,7 +51,7 @@ export function NotificationsEmptyCard() {
         </View>
 
         <Text style={[styles.title, { fontSize: narrow ? 20 : 22, lineHeight: narrow ? 26 : 28 }]}>
-          Your inbox is quiet for now
+          Your Inbox Is Quiet for Now
         </Text>
         <Text style={styles.body}>
           When Godwit notifications are live, messages from your travel team will appear here —

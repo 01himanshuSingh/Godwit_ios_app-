@@ -1,17 +1,48 @@
 /**
- * Shared New request wizard chrome: top bar, title, sticky tabs, scroll body, footer.
+ * Focused New-request wizard chrome:
+ * - Suppresses root AppChromeHeader and HomeTabBar for the entire wizard.
+ * - Single compact safe-area header: ✕ close, title, optional Back on steps 2+, step progress bar.
+ * - Scrollable form body with keyboard-aware focus scrolling and validation error scrolling.
+ * - Fixed bottom footer (1-line summary + Continue) docked cleanly above the keyboard on iOS & Android
+ *   without double-offset under Android softwareKeyboardLayoutMode: "resize".
+ * - Android hardware back steps backward first; closing with unsaved input prompts "Discard request?".
  */
 import Feather from '@expo/vector-icons/Feather';
-import type { ReactNode } from 'react';
-import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from 'react';
+import {
+  BackHandler,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useHomeTabBarScrollProps } from '@/features/home/tabBar/HomeTabBarVisibility';
+import {
+  useSuppressAppHeader,
+  useSuppressHomeTabBar,
+} from '@/features/home/tabBar/HomeTabBarVisibility';
 import { requestFormLayoutForWidth } from '@/features/requests/shared/requestFormLayout';
-import { WizardBottomBar } from '@/features/requests/wizard/WizardBottomBar';
-import { WizardTabBar } from '@/features/requests/wizard/WizardTabBar';
+import { DiscardRequestModal } from '@/features/requests/wizard/sheets/DiscardRequestModal';
 import type { WizardTabConfig, WizardTabId } from '@/features/requests/wizard/types';
+import { WizardBottomBar } from '@/features/requests/wizard/WizardBottomBar';
+import {
+  WizardScrollContext,
+  type WizardScrollContextValue,
+} from '@/features/requests/wizard/WizardScrollContext';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -34,7 +65,13 @@ type RequestWizardShellProps = {
   ctaLoading?: boolean;
   onPressSummary: () => void;
   onPressCta: () => void;
-  /** Extra bottom inset when floating HomeTabBar is visible */
+  /** When true, closing the wizard via ✕ or Step-1 back prompts "Discard request?". */
+  hasUnsavedChanges?: boolean;
+  /** Increment to scroll the form back to the top / first validation error. */
+  validationErrorTrigger?: number;
+  /** True when a typing modal/sheet (e.g. City or Hotel search) is open — hides summary immediately. */
+  inputActive?: boolean;
+  /** @deprecated HomeTabBar is suppressed inside the wizard. */
   clearTabBar?: boolean;
   children: ReactNode;
 };
@@ -54,84 +91,283 @@ export function RequestWizardShell({
   ctaLoading,
   onPressSummary,
   onPressCta,
-  clearTabBar,
+  hasUnsavedChanges = false,
+  validationErrorTrigger = 0,
+  inputActive = false,
   children,
 }: RequestWizardShellProps) {
+  // Focused task mode: hide persistent root header & bottom HomeTabBar on every step.
+  useSuppressHomeTabBar(true);
+  useSuppressAppHeader(true);
+
   const insets = useSafeAreaInsets();
-  const tabBarScroll = useHomeTabBarScrollProps();
   const { width } = useWindowDimensions();
   const layout = useMemo(() => requestFormLayoutForWidth(width), [width]);
+  const isCompact = width < 360;
 
-  return (
-    <View style={styles.root}>
-      <View style={styles.topBar}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Back to Requests"
-          onPress={onBack}
-          hitSlop={8}
-          style={styles.backRow}
-        >
-          <Feather name="chevron-left" size={20} color={colors.muted} />
-          <Text style={styles.backLabel}>Requests</Text>
-        </Pressable>
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
+
+  const activeIndex = Math.max(
+    0,
+    tabs.findIndex((t) => t.id === activeTab),
+  );
+  const activeStepLabel = tabs[activeIndex]?.label ?? '';
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => {
+      setKeyboardVisible(true);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardVisible(false);
+      setInputFocused(false);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  const isTyping = keyboardVisible || inputFocused || inputActive;
+
+  // Reset scroll to top cleanly when switching between wizard steps.
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [activeTab]);
+
+  // When Continue fails validation, bring the user to the top errors cleanly.
+  useEffect(() => {
+    if (validationErrorTrigger > 0) {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    }
+  }, [validationErrorTrigger]);
+
+  const handleRequestClose = useCallback(() => {
+    Keyboard.dismiss();
+    if (!hasUnsavedChanges) {
+      onBack();
+      return;
+    }
+    setDiscardOpen(true);
+  }, [hasUnsavedChanges, onBack]);
+
+  const handleStepBack = useCallback(() => {
+    Keyboard.dismiss();
+    if (activeIndex > 0) {
+      const prevTab = tabs[activeIndex - 1];
+      if (prevTab) {
+        onChangeTab(prevTab.id);
+        return;
+      }
+    }
+    handleRequestClose();
+  }, [activeIndex, handleRequestClose, onChangeTab, tabs]);
+
+  // Android hardware back: step backward first, then prompt "Discard request?" on Step 1.
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleStepBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [handleStepBack]);
+
+  const scrollToY = useCallback((y: number, animated = true) => {
+    scrollRef.current?.scrollTo({ y: Math.max(0, y), animated });
+  }, []);
+
+  const scrollFocusedInputIntoView = useCallback((targetY?: number) => {
+    // Allow keyboard animation / Android window resize to settle before scrolling.
+    const delay = Platform.OS === 'ios' ? 90 : 140;
+    setTimeout(() => {
+      if (typeof targetY === 'number') {
+        scrollRef.current?.scrollTo({ y: Math.max(0, targetY - 24), animated: true });
+      } else {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      }
+    }, delay);
+  }, []);
+
+  const scrollContextValue = useMemo<WizardScrollContextValue>(
+    () => ({
+      scrollToY,
+      scrollFocusedInputIntoView,
+      setInputFocused,
+    }),
+    [scrollFocusedInputIntoView, scrollToY],
+  );
+
+  const shellContent = (
+    <WizardScrollContext.Provider value={scrollContextValue}>
+      {/* Single compact safe-area header: ✕ close, title, Back on steps 2+, step progress */}
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: Math.max(insets.top, 8),
+            paddingHorizontal: isCompact ? 12 : 16,
+          },
+        ]}
+      >
+        <View style={styles.headerInner}>
+          <View style={styles.headerTopRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close request"
+              onPress={handleRequestClose}
+              hitSlop={8}
+              style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}
+            >
+              <Feather name="x" size={20} color={colors.forest} />
+            </Pressable>
+
+            <Text
+              style={[styles.title, isCompact && styles.titleCompact]}
+              accessibilityRole="header"
+              numberOfLines={1}
+            >
+              {title}
+            </Text>
+
+            {activeIndex > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Previous step"
+                onPress={handleStepBack}
+                hitSlop={8}
+                style={({ pressed }) => [styles.prevStepBtn, pressed && styles.pressed]}
+              >
+                <Feather name="chevron-left" size={16} color={colors.muted} />
+                <Text style={styles.prevStepLabel}>Back</Text>
+              </Pressable>
+            ) : (
+              <View style={styles.headerRightSpacer} />
+            )}
+          </View>
+
+          <View style={styles.progressRow}>
+            <Text style={styles.stepText} numberOfLines={1}>
+              Step {activeIndex + 1} of {tabs.length}
+              {activeStepLabel ? ` · ${activeStepLabel}` : ''}
+            </Text>
+
+            <View
+              style={styles.progressTrack}
+              accessibilityRole="progressbar"
+              accessibilityValue={{
+                min: 1,
+                max: tabs.length,
+                now: activeIndex + 1,
+              }}
+            >
+              {tabs.map((tab, idx) => {
+                const isActive = idx === activeIndex;
+                const isReached = idx <= activeIndex || Boolean(completed[tab.id]);
+                const isDisabled = Boolean(disabledTabs?.[tab.id]);
+                return (
+                  <Pressable
+                    key={tab.id}
+                    accessibilityRole="tab"
+                    accessibilityLabel={`Step ${idx + 1}: ${tab.label}`}
+                    accessibilityState={{ selected: isActive, disabled: isDisabled }}
+                    disabled={isDisabled}
+                    hitSlop={{ top: 10, bottom: 10, left: 2, right: 2 }}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      onChangeTab(tab.id);
+                    }}
+                    style={styles.segmentTouch}
+                  >
+                    <View
+                      style={[
+                        styles.segmentBar,
+                        isReached && styles.segmentBarFilled,
+                        isActive && styles.segmentBarActive,
+                      ]}
+                    />
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        </View>
       </View>
 
-      <View style={styles.titleBlock}>
-        <Text style={styles.title} accessibilityRole="header">
-          {title}
-        </Text>
-      </View>
-
-      <WizardTabBar
-        tabs={tabs}
-        activeId={activeTab}
-        completed={completed}
-        disabled={disabledTabs}
-        onChange={onChangeTab}
-      />
-
+      {/* Scrollable form body */}
       <ScrollView
+        ref={scrollRef}
         style={styles.scroll}
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingBottom: 20 + (clearTabBar ? 8 : Math.max(insets.bottom, 8)),
+            paddingHorizontal: isCompact ? 12 : 16,
+            paddingBottom: keyboardVisible ? 20 : 28,
           },
         ]}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         showsVerticalScrollIndicator={false}
-        onScroll={tabBarScroll.onScroll}
-        scrollEventThrottle={tabBarScroll.scrollEventThrottle}
       >
-        <View
-          style={[
-            styles.card,
-            {
-              borderRadius: layout.cardRadius,
-              paddingHorizontal: layout.cardPadH,
-              paddingVertical: layout.cardPadV,
-              shadowOpacity: layout.shadowOpacity,
-              shadowRadius: layout.shadowRadius,
-            },
-          ]}
-        >
-          {children}
+        <View style={styles.innerColumn}>
+          <View
+            style={[
+              styles.card,
+              {
+                borderRadius: layout.cardRadius,
+                paddingHorizontal: layout.cardPadH,
+                paddingVertical: layout.cardPadV,
+                shadowOpacity: layout.shadowOpacity,
+                shadowRadius: layout.shadowRadius,
+              },
+            ]}
+          >
+            {children}
+          </View>
         </View>
       </ScrollView>
 
+      {/* Fixed footer docked above keyboard & safe area */}
       <WizardBottomBar
         summaryPrimary={summaryPrimary}
         summarySecondary={summarySecondary}
         ctaLabel={ctaLabel}
         ctaDisabled={ctaDisabled}
         loading={ctaLoading}
-        clearTabBar={clearTabBar}
+        keyboardVisible={isTyping}
         onPressSummary={onPressSummary}
         onPressCta={onPressCta}
       />
-    </View>
+
+      <DiscardRequestModal
+        visible={discardOpen}
+        requestTitle={title}
+        summaryHint={summaryPrimary}
+        onKeepEditing={() => setDiscardOpen(false)}
+        onDiscard={() => {
+          setDiscardOpen(false);
+          onBack();
+        }}
+      />
+    </WizardScrollContext.Provider>
   );
+
+  // iOS overlays the keyboard over the window, so KeyboardAvoidingView lifts the fixed footer.
+  // Android uses softwareKeyboardLayoutMode: "resize" in app.config.js, so the OS already
+  // shrinks the root window above the keyboard — using a plain View avoids double-offset.
+  if (Platform.OS === 'ios') {
+    return (
+      <KeyboardAvoidingView style={styles.root} behavior="padding" keyboardVerticalOffset={0}>
+        {shellContent}
+      </KeyboardAvoidingView>
+    );
+  }
+
+  return <View style={styles.root}>{shellContent}</View>;
 }
 
 const styles = StyleSheet.create({
@@ -139,49 +375,117 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
-  topBar: {
-    height: 40,
+  header: {
+    backgroundColor: colors.background,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+    paddingBottom: 10,
+  },
+  headerInner: {
+    width: '100%',
+    maxWidth: 560,
+    alignSelf: 'center',
+    gap: 6,
+  },
+  headerTopRow: {
+    minHeight: 42,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingTop: 12,
+    gap: 10,
   },
-  backRow: {
+  closeBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: {
+    flex: 1,
+    minWidth: 0,
+    fontFamily: fontFamily.cormorant.medium,
+    fontSize: 24,
+    lineHeight: 28,
+    color: colors.forest,
+  },
+  titleCompact: {
+    fontSize: 21,
+    lineHeight: 25,
+  },
+  prevStepBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
-    minHeight: 36,
-    minWidth: 88,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 999,
   },
-  backLabel: {
+  prevStepLabel: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 15,
+    fontSize: 13,
     color: colors.muted,
   },
-  titleBlock: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 12,
+  headerRightSpacer: {
+    width: 36,
   },
-  title: {
-    fontFamily: fontFamily.cormorant.regular,
-    fontSize: 32,
-    lineHeight: 40,
-    color: colors.forest,
+  progressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  stepText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 12,
+    lineHeight: 16,
+    color: colors.muted,
+    flexShrink: 1,
+  },
+  progressTrack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    width: 112,
+  },
+  segmentTouch: {
+    flex: 1,
+    paddingVertical: 4,
+  },
+  segmentBar: {
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: colors.border,
+  },
+  segmentBarFilled: {
+    backgroundColor: '#7D8B74',
+  },
+  segmentBarActive: {
+    backgroundColor: colors.forest,
   },
   scroll: {
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
+    paddingTop: 14,
+    flexGrow: 1,
+  },
+  innerColumn: {
+    width: '100%',
+    maxWidth: 560,
+    alignSelf: 'center',
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
     shadowColor: '#1B2915',
     shadowOffset: { width: 0, height: 4 },
     elevation: 2,
+  },
+  pressed: {
+    opacity: 0.75,
   },
 });

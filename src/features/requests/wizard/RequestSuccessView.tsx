@@ -20,7 +20,7 @@ export function RequestSuccessView({
       <View style={styles.iconCircle}>
         <Feather name="check" size={28} color={colors.forest} />
       </View>
-      <Text style={styles.title}>Request sent to Godwit</Text>
+      <Text style={styles.title}>Request Sent to Godwit</Text>
       <Text style={styles.ref}>Ref {referenceId}</Text>
       <Text style={styles.hint}>Typically answered within 2 hours</Text>
 

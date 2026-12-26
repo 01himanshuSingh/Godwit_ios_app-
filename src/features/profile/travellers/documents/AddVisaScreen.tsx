@@ -128,7 +128,7 @@ export function AddVisaScreen() {
 
   return (
     <ProfileSectionShell
-      title="Add visa"
+      title="Add Visa"
       subtitle="Country, file and dates — same as Godwit CRM."
       backLabel="Documents"
       layoutPreset="requestForm"

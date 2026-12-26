@@ -9,6 +9,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { useAuth } from '@/auth/providers/AuthProvider';
+import { useHomeTabBarBottomInset } from '@/features/home/components/HomeTabBar';
 import { useHomeTabBarScrollProps } from '@/features/home/tabBar/HomeTabBarVisibility';
 import { ProfileAccountCard } from '@/features/profile/components/ProfileAccountCard';
 import { ProfileExceptionCard } from '@/features/profile/components/ProfileExceptionCard';
@@ -51,6 +52,7 @@ export function ProfileScreen() {
   const { width } = useWindowDimensions();
   const { profile: sessionProfile, isHydrating } = useActiveClientProfile();
   const tabBarScroll = useHomeTabBarScrollProps();
+  const tabBarBottomInset = useHomeTabBarBottomInset();
   const [signingOut, setSigningOut] = useState(false);
 
   const pagePad = width < 360 ? 16 : width >= 768 ? 40 : 24;
@@ -144,6 +146,7 @@ export function ProfileScreen() {
         styles.scrollContent,
         {
           paddingHorizontal: pagePad,
+          paddingBottom: tabBarBottomInset,
           maxWidth: contentMax,
           alignSelf: 'center',
           width: '100%',

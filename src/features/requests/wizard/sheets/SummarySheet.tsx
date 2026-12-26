@@ -41,7 +41,10 @@ export function SummarySheet({
       onClose={onClose}
       title="Request Summary"
       rightAction={{ label: 'Close', onPress: onClose }}
-      heightRatio={0.78}
+      heightRatio={0.76}
+      fillHeight
+      avoidKeyboard={false}
+      contentStyle={styles.sheetBody}
     >
       <Text style={styles.progressLabel}>
         {completedCount} of {totalCount} sections complete
@@ -50,9 +53,13 @@ export function SummarySheet({
         <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
       </View>
 
-      <ScrollView style={styles.list}>
-        {rows.map((row) => (
-          <View key={row.id} style={styles.row}>
+      <ScrollView
+        style={styles.list}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {rows.map((row, index) => (
+          <View key={row.id} style={[styles.row, index === rows.length - 1 && styles.rowLast]}>
             <View style={styles.iconCircle}>
               <Feather name={ICON_MAP[row.icon]} size={16} color={colors.forest} />
             </View>
@@ -70,6 +77,10 @@ export function SummarySheet({
 }
 
 const styles = StyleSheet.create({
+  sheetBody: {
+    flex: 1,
+    minHeight: 0,
+  },
   progressLabel: {
     fontFamily: fontFamily.manrope.medium,
     fontSize: 13,
@@ -80,7 +91,7 @@ const styles = StyleSheet.create({
     height: 3,
     borderRadius: 2,
     backgroundColor: colors.surface,
-    marginBottom: 16,
+    marginBottom: 14,
     overflow: 'hidden',
   },
   progressFill: {
@@ -88,7 +99,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.forest,
   },
   list: {
-    flexGrow: 0,
+    flex: 1,
+  },
+  listContent: {
+    paddingBottom: 20,
   },
   row: {
     flexDirection: 'row',
@@ -96,6 +110,9 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
+  },
+  rowLast: {
+    borderBottomWidth: 0,
   },
   iconCircle: {
     width: 36,
@@ -107,6 +124,7 @@ const styles = StyleSheet.create({
   },
   rowText: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   rowLabel: {

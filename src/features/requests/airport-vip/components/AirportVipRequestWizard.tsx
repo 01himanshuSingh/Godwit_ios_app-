@@ -334,7 +334,7 @@ export function AirportVipRequestWizard({ onBack, clearTabBar }: AirportVipReque
         checkIn={serviceStart}
         checkOut={serviceEnd}
         mode="range"
-        title="Service dates"
+        title="Service Dates"
         footerHint="End date is optional for same-day assistance."
         nightsLabel={false}
         optionalEnd
@@ -347,7 +347,7 @@ export function AirportVipRequestWizard({ onBack, clearTabBar }: AirportVipReque
       />
       <OptionListSheet
         visible={serviceOpen}
-        title="Service type"
+        title="Service Type"
         options={AIRPORT_VIP_SERVICE_TYPE_OPTIONS}
         value={serviceType}
         onClose={() => setServiceOpen(false)}

@@ -60,7 +60,7 @@ export function ActiveTripDetailScreen({ adminId, clientId, saleId }: ActiveTrip
     const isWide = width >= 768;
     const pagePad = isCompact ? 16 : isWide ? 40 : 24;
     const contentMaxWidth = Math.min(width, isWide ? 680 : width);
-    const tabBarPad = HOME_TAB_BAR_CONTENT_HEIGHT + Math.max(insets.bottom, 8);
+    const tabBarPad = HOME_TAB_BAR_CONTENT_HEIGHT + 24 + Math.max(insets.bottom, 10);
 
     return {
       pagePad,
@@ -118,7 +118,7 @@ export function ActiveTripDetailScreen({ adminId, clientId, saleId }: ActiveTrip
     if (queryErrorMessage) {
       return {
         variant: 'load_error',
-        title: 'Couldn’t load booking',
+        title: 'Couldn’t Load Booking',
         message: queryErrorMessage,
         canRetry: true,
       };

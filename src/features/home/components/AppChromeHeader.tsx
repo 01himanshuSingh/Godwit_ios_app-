@@ -3,11 +3,17 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { HomeHeader } from '@/features/home/components/HomeHeader';
 import { useAppHeaderState } from '@/features/home/hooks/useAppHeaderState';
+import { useHomeTabBarVisibility } from '@/features/home/tabBar/HomeTabBarVisibility';
 import { colors } from '@/ui/tokens/colors';
 
 /** Godwit lockup header + safe area — use on every app surface (tabs + stack pages). */
 export function AppChromeHeader() {
   const { notificationsCount, profileInitials } = useAppHeaderState();
+  const { headerSuppressed } = useHomeTabBarVisibility();
+
+  if (headerSuppressed) {
+    return null;
+  }
 
   return (
     <SafeAreaView style={styles.safeTop} edges={['top']}>

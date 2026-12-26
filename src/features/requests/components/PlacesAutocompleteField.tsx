@@ -15,6 +15,7 @@ import {
 
 import { FieldErrorText } from '@/features/requests/components/FieldErrorText';
 import { requestFormFieldChrome } from '@/features/requests/shared/requestFormFieldChrome';
+import { useWizardScroll } from '@/features/requests/wizard/WizardScrollContext';
 import {
   fetchPlaceSuggestions,
   isPlacesApiConfigured,
@@ -49,10 +50,16 @@ export function PlacesAutocompleteField({
   const { width } = useWindowDimensions();
   const chrome = useMemo(() => requestFormFieldChrome(width), [width]);
   const placesConfigured = useMemo(() => isPlacesApiConfigured(), []);
+  const { scrollFocusedInputIntoView, setInputFocused } = useWizardScroll();
   const [focused, setFocused] = useState(false);
+  const [fieldY, setFieldY] = useState<number | undefined>(undefined);
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [loading, setLoading] = useState(false);
   const [suppressSuggestions, setSuppressSuggestions] = useState(false);
+
+  useEffect(() => {
+    return () => setInputFocused(false);
+  }, [setInputFocused]);
 
   const query = value.trim();
   const canSuggest = placesConfigured && !suppressSuggestions && query.length >= 2;
@@ -90,7 +97,7 @@ export function PlacesAutocompleteField({
   const visibleLoading = canSuggest && loading;
 
   return (
-    <View style={styles.field}>
+    <View style={styles.field} onLayout={(e) => setFieldY(e.nativeEvent.layout.y)}>
       <Text
         style={[
           styles.label,
@@ -111,12 +118,22 @@ export function PlacesAutocompleteField({
             onChangeText(text);
           }}
           placeholder={placeholder}
-          placeholderTextColor="#B5B1A8"
+          placeholderTextColor={colors.muted}
+          selectionColor={colors.forest}
+          cursorColor={colors.forest}
+          textAlignVertical="center"
           autoCapitalize="words"
           autoCorrect={false}
           accessibilityLabel={label}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onFocus={() => {
+            setFocused(true);
+            setInputFocused(true);
+            scrollFocusedInputIntoView(fieldY);
+          }}
+          onBlur={() => {
+            setFocused(false);
+            setInputFocused(false);
+          }}
           style={[
             styles.input,
             focused && styles.inputFocused,
@@ -198,12 +215,15 @@ const styles = StyleSheet.create({
     width: '100%',
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: '#FFFFFF',
-    fontFamily: fontFamily.manrope.regular,
+    backgroundColor: '#FAF9F6',
+    fontFamily: fontFamily.manrope.medium,
     color: colors.forest,
+    includeFontPadding: false,
   },
   inputFocused: {
-    borderColor: colors.accent,
+    borderColor: colors.forest,
+    borderWidth: 1.5,
+    backgroundColor: '#FFFFFF',
   },
   inputError: {
     borderColor: '#B42318',

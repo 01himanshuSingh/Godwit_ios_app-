@@ -16,9 +16,12 @@ import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 type HomeTabBarVisibilityValue = {
   /** Always false for the static dock — kept for API compatibility. */
   hidden: boolean;
-  /** true when bar must not render (New request overlay). */
+  /** true when bottom HomeTabBar must not render (focused wizard flow). */
   suppressed: boolean;
   setSuppressed: (next: boolean) => void;
+  /** true when top AppChromeHeader must not render (focused wizard with its own header). */
+  headerSuppressed: boolean;
+  setHeaderSuppressed: (next: boolean) => void;
   /** No-op for static bar; kept so scroll props stay valid. */
   onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   scrollEventThrottle: number;
@@ -30,9 +33,14 @@ const HomeTabBarVisibilityContext = createContext<HomeTabBarVisibilityValue | nu
 
 export function HomeTabBarVisibilityProvider({ children }: { children: ReactNode }) {
   const [suppressed, setSuppressedState] = useState(false);
+  const [headerSuppressed, setHeaderSuppressedState] = useState(false);
 
   const setSuppressed = useCallback((next: boolean) => {
     setSuppressedState(next);
+  }, []);
+
+  const setHeaderSuppressed = useCallback((next: boolean) => {
+    setHeaderSuppressedState(next);
   }, []);
 
   const reveal = useCallback(() => undefined, []);
@@ -46,11 +54,13 @@ export function HomeTabBarVisibilityProvider({ children }: { children: ReactNode
       hidden: false,
       suppressed,
       setSuppressed,
+      headerSuppressed,
+      setHeaderSuppressed,
       onScroll,
       scrollEventThrottle: 16,
       reveal,
     }),
-    [onScroll, reveal, setSuppressed, suppressed],
+    [headerSuppressed, onScroll, reveal, setHeaderSuppressed, setSuppressed, suppressed],
   );
 
   return (
@@ -67,6 +77,8 @@ export function useHomeTabBarVisibility(): HomeTabBarVisibilityValue {
       hidden: false,
       suppressed: false,
       setSuppressed: () => undefined,
+      headerSuppressed: false,
+      setHeaderSuppressed: () => undefined,
       onScroll: () => undefined,
       scrollEventThrottle: 16,
       reveal: () => undefined,
@@ -82,7 +94,7 @@ export function useHomeTabBarScrollProps() {
 }
 
 /**
- * While mounted, hide the HomeTabBar completely (New request flow).
+ * While mounted, hide the HomeTabBar completely (New request wizard flow).
  * Restores the tab bar on unmount.
  */
 export function useSuppressHomeTabBar(enabled = true) {
@@ -93,4 +105,18 @@ export function useSuppressHomeTabBar(enabled = true) {
     setSuppressed(true);
     return () => setSuppressed(false);
   }, [enabled, setSuppressed]);
+}
+
+/**
+ * While mounted, hide the root AppChromeHeader so a focused wizard can render
+ * its own single compact safe-area header without double chrome.
+ */
+export function useSuppressAppHeader(enabled = true) {
+  const { setHeaderSuppressed } = useHomeTabBarVisibility();
+
+  useEffect(() => {
+    if (!enabled) return;
+    setHeaderSuppressed(true);
+    return () => setHeaderSuppressed(false);
+  }, [enabled, setHeaderSuppressed]);
 }

@@ -29,6 +29,7 @@ import {
 } from '@/features/hotel-booking/api/hotelPriceCheck';
 import { HotelSearchStateCard } from '@/features/hotel-booking/components/HotelSearchStateCard';
 import { useLinkedTravellers } from '@/features/hotel-booking/hooks/useLinkedTravellers';
+import { useHomeTabBarBottomInset } from '@/features/home/components/HomeTabBar';
 import { homeContentInset } from '@/features/home/layout/homeContentInset';
 import { requestMainTab } from '@/features/home/tabBar/mainTabSelection';
 import { getClientProfileSafe } from '@/lib/firebase/clients';
@@ -88,6 +89,7 @@ function parseProfilePhone(
 export function HotelGuestsScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
+  const tabBarBottomInset = useHomeTabBarBottomInset();
   const inset = homeContentInset(width);
 
   const quote = getActiveBookingQuote();
@@ -260,7 +262,7 @@ export function HotelGuestsScreen() {
       <View style={[styles.root, { paddingHorizontal: inset, paddingTop: 24 }]}>
         <HotelSearchStateCard
           variant="error"
-          title="We could not load travellers"
+          title="We Could Not Load Travellers"
           buttonLabel="Retry"
           onRetry={() => void travellersQuery.refetch()}
           isRetrying={travellersQuery.isFetching}
@@ -274,7 +276,7 @@ export function HotelGuestsScreen() {
       <View style={[styles.root, { paddingHorizontal: inset, paddingTop: 24 }]}>
         <HotelSearchStateCard
           variant="empty"
-          title="Not enough linked travellers"
+          title="Not Enough Linked Travellers"
           subtitle={`This stay needs ${requiredAdults} adult${requiredAdults === 1 ? '' : 's'}, but only ${adultTravellers.length} linked traveller${adultTravellers.length === 1 ? ' is' : 's are'} available.`}
           buttonLabel="Add Travellers"
           onChangeSearch={openTravellersProfile}
@@ -288,7 +290,7 @@ export function HotelGuestsScreen() {
       <View style={[styles.root, { paddingHorizontal: inset, paddingTop: 24 }]}>
         <HotelSearchStateCard
           variant="empty"
-          title="Booking session missing"
+          title="Booking Session Missing"
           subtitle="Please review your room price first."
           buttonLabel="Go Back"
           onChangeSearch={() => router.back()}
@@ -304,7 +306,10 @@ export function HotelGuestsScreen() {
     >
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={[styles.scrollContent, { paddingHorizontal: inset }]}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingHorizontal: inset, paddingBottom: tabBarBottomInset },
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
@@ -343,7 +348,7 @@ export function HotelGuestsScreen() {
         </View>
 
         <View style={styles.headerBlock}>
-          <Text style={styles.title}>Who&apos;s staying?</Text>
+          <Text style={styles.title}>Who&apos;s Staying?</Text>
           <Text style={styles.subtitle}>
             Select linked travellers only. Names come from your CRM profiles.
           </Text>
@@ -484,19 +489,19 @@ export function HotelGuestsScreen() {
             and the cancellation rule
           </Text>
         </Pressable>
-      </ScrollView>
 
-      <View style={[styles.bottomBar, { paddingHorizontal: inset, paddingBottom: 24 }]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Continue To Reserve"
-          onPress={handleContinueToReserve}
-        >
-          <View style={[styles.ctaButton, !isFormValid && styles.ctaButtonDisabled]}>
-            <Text style={styles.ctaButtonText}>Continue To Reserve</Text>
-          </View>
-        </Pressable>
-      </View>
+        <View style={styles.bottomBar}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Continue To Reserve"
+            onPress={handleContinueToReserve}
+          >
+            <View style={[styles.ctaButton, !isFormValid && styles.ctaButtonDisabled]}>
+              <Text style={styles.ctaButtonText}>Continue To Reserve</Text>
+            </View>
+          </Pressable>
+        </View>
+      </ScrollView>
 
       <Modal
         visible={pickerSlot !== null}
@@ -562,7 +567,7 @@ export function HotelGuestsScreen() {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Booking terms & cancellation</Text>
+              <Text style={styles.modalTitle}>Booking Terms & Cancellation</Text>
               <Pressable onPress={() => setTermsModalVisible(false)}>
                 <Feather name="x" size={20} color={colors.forest} />
               </Pressable>
@@ -816,11 +821,7 @@ const styles = StyleSheet.create({
     textDecorationLine: 'underline',
   },
   bottomBar: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-    backgroundColor: colors.background,
-    paddingTop: 12,
-    paddingBottom: 18,
+    marginTop: 18,
   },
   ctaButton: {
     backgroundColor: colors.forest,

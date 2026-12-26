@@ -258,7 +258,7 @@ export function CurrentTripEmptyCard({
       <View style={styles.emptyCard}>
         <Text style={styles.emptySectionLabel}>CURRENT TRIP</Text>
         <Text style={styles.emptyTitle}>
-          {isError ? 'Couldn’t load your trip' : 'No trips arranged yet'}
+          {isError ? 'Couldn’t Load Your Trip' : 'No Trips Arranged Yet'}
         </Text>
         <Text style={styles.emptyBody}>
           {isError

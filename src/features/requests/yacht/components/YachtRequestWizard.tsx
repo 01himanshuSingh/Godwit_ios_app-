@@ -435,7 +435,7 @@ export function YachtRequestWizard({ onBack, clearTabBar }: YachtRequestWizardPr
         visible={datesOpen}
         checkIn={charterStart}
         checkOut={charterEnd}
-        title="Charter dates"
+        title="Charter Dates"
         onClose={() => setDatesOpen(false)}
         onApply={(a, b) => {
           setCharterStart(a);

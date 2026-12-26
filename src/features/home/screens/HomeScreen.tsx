@@ -9,6 +9,7 @@ import { GreetingUnavailableCard } from '@/features/home/components/GreetingUnav
 import { HomeQuickActions } from '@/features/home/components/HomeQuickActions';
 import { HomeScreenSkeleton } from '@/features/home/components/HomeScreenSkeleton';
 import { PaymentsDueCard } from '@/features/home/components/PaymentsDueCard';
+import { useHomeTabBarBottomInset } from '@/features/home/components/HomeTabBar';
 import { useHomeTabBarScrollProps } from '@/features/home/tabBar/HomeTabBarVisibility';
 import { requestMainTab } from '@/features/home/tabBar/mainTabSelection';
 import { familyLabelFromClientName } from '@/lib/firebase/clients';
@@ -32,6 +33,7 @@ export function HomeScreen() {
   const fontsLoaded = useGodwitFonts();
   const { profile, isHydrating } = useActiveClientProfile();
   const tabBarScroll = useHomeTabBarScrollProps();
+  const tabBarBottomInset = useHomeTabBarBottomInset();
 
   /** Real magic-link session only — never fall back to a hardcoded test client. */
   const adminId = profile?.adminId?.trim() ?? '';
@@ -129,7 +131,7 @@ export function HomeScreen() {
   return (
     <ScrollView
       style={styles.scroll}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={[styles.scrollContent, { paddingBottom: tabBarBottomInset }]}
       showsVerticalScrollIndicator={false}
       onScroll={tabBarScroll.onScroll}
       scrollEventThrottle={tabBarScroll.scrollEventThrottle}

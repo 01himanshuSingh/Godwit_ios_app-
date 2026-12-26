@@ -400,7 +400,7 @@ export function ChauffeurRequestWizard({ onBack, clearTabBar }: ChauffeurRequest
       />
       <OptionListSheet
         visible={serviceOpen}
-        title="Service type"
+        title="Service Type"
         options={CHAUFFEUR_SERVICE_TYPE_OPTIONS}
         value={serviceType}
         onClose={() => setServiceOpen(false)}

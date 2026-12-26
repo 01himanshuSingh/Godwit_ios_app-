@@ -325,7 +325,7 @@ export function PrivateJetRequestWizard({ onBack, clearTabBar }: PrivateJetReque
   return (
     <>
       <RequestWizardShell
-        title="Private jet"
+        title="Private Jet"
         onBack={onBack}
         tabs={tabs}
         activeTab={tab}
@@ -446,7 +446,7 @@ export function PrivateJetRequestWizard({ onBack, clearTabBar }: PrivateJetReque
 
       <PlaceSearchSheet
         visible={placeSheet === 'from'}
-        title="Flying from"
+        title="Flying From"
         placeholder="Search airports"
         initialQuery={flyingFrom}
         placeType="airport"
@@ -458,7 +458,7 @@ export function PrivateJetRequestWizard({ onBack, clearTabBar }: PrivateJetReque
       />
       <PlaceSearchSheet
         visible={placeSheet === 'to'}
-        title="Flying to"
+        title="Flying To"
         placeholder="Search airports"
         initialQuery={flyingTo}
         placeType="airport"

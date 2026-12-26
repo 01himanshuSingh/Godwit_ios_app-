@@ -8,7 +8,7 @@ import { SupportEmptyCard } from '@/features/profile/support/components/SupportE
 export function SupportScreen() {
   return (
     <ProfileSectionShell
-      title="Godwit support"
+      title="Godwit Support"
       subtitle="Your travel team, available 24/7."
       layoutPreset="travellers"
     >

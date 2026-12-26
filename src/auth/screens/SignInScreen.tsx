@@ -129,7 +129,7 @@ export function SignInScreen() {
               GODWIT
             </Text>
             <Text style={styles.eyebrow}>CLIENT ACCESS</Text>
-            <Text style={styles.title}>Welcome back</Text>
+            <Text style={styles.title}>Welcome Back</Text>
             <Text style={styles.subtitle}>
               We’ll email you a sign-in link for the address on your Godwit account.
             </Text>

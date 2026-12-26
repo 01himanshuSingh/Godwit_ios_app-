@@ -21,7 +21,7 @@ export function mapPrivateJetDetail(
 
   return {
     ...base,
-    title: 'Private jet',
+    title: 'Private Jet',
     subtitle: extracted.route,
     serviceTypeLabel: 'Private jet',
     detailRows: extracted.detailRows,

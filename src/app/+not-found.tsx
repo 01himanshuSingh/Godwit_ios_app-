@@ -46,7 +46,7 @@ export default function NotFoundScreen() {
     <>
       <Stack.Screen options={{ headerShown: false }} />
       <View style={styles.root}>
-        <Text style={styles.title}>Page not found</Text>
+        <Text style={styles.title}>Page Not Found</Text>
         <Text style={styles.body}>Returning you to sign in.</Text>
         <Redirect href="/(auth)/sign-in" />
       </View>

@@ -3,6 +3,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo } from 'react';
 import { ActivityIndicator, RefreshControl, StyleSheet } from 'react-native';
 
+import { useHomeTabBarBottomInset } from '@/features/home/components/HomeTabBar';
 import { useHomeTabBarScrollProps } from '@/features/home/tabBar/HomeTabBarVisibility';
 import { TripsEmptyCard } from '@/features/trips/components/TripsEmptyCard';
 import { TripsExceptionCard } from '@/features/trips/components/TripsExceptionCard';
@@ -48,6 +49,7 @@ export function UpcomingTripsList({
   onNewRequest,
 }: UpcomingTripsListProps) {
   const tabBarScroll = useHomeTabBarScrollProps();
+  const tabBarBottomInset = useHomeTabBarBottomInset();
   const canFetch = Boolean(adminId.trim() && clientId.trim());
   const {
     data,
@@ -147,7 +149,7 @@ export function UpcomingTripsList({
       keyExtractor={(item) => item.id}
       renderItem={renderItem}
       style={styles.list}
-      contentContainerStyle={styles.listContent}
+      contentContainerStyle={[styles.listContent, { paddingBottom: tabBarBottomInset }]}
       onScroll={tabBarScroll.onScroll}
       scrollEventThrottle={tabBarScroll.scrollEventThrottle}
       onEndReached={onEndReached}

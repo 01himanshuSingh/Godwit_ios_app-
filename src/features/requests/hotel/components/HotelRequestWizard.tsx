@@ -90,8 +90,40 @@ export function HotelRequestWizard({ onBack, clearTabBar }: HotelRequestWizardPr
   const [hotelOpen, setHotelOpen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [validationErrorTrigger, setValidationErrorTrigger] = useState(0);
   /** Tabs marked complete only after a successful Continue (then show tick). */
   const [confirmed, setConfirmed] = useState<Partial<Record<WizardTabId, boolean>>>({});
+
+  const hasUnsavedChanges = useMemo(
+    () =>
+      Boolean(
+        city.trim() ||
+        checkIn ||
+        checkOut ||
+        preferredHotel.trim() ||
+        roomCount !== 1 ||
+        counts.adults !== INITIAL_TRAVELLER_COUNTS.adults ||
+        counts.children !== INITIAL_TRAVELLER_COUNTS.children ||
+        counts.infants !== INITIAL_TRAVELLER_COUNTS.infants ||
+        notes.trim() ||
+        chips.length > 0,
+      ),
+    [checkIn, checkOut, chips.length, city, counts, notes, preferredHotel, roomCount],
+  );
+
+  const clearErrors = useCallback((...keys: string[]) => {
+    setErrors((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const k of keys) {
+        if (k in next) {
+          delete next[k];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
 
   const quickBrandsQuery = useQuery({
     queryKey: ['masterData', 'hotelBrands', 'quickSelect', HOTEL_BRANDS_QUICK_SELECT_SIZE],
@@ -241,7 +273,10 @@ export function HotelRequestWizard({ onBack, clearTabBar }: HotelRequestWizardPr
 
   const onContinue = useCallback(async () => {
     if (tab === 'details') {
-      if (!validateStay()) return;
+      if (!validateStay()) {
+        setValidationErrorTrigger((n) => n + 1);
+        return;
+      }
       setConfirmed((prev) => ({ ...prev, details: true, travellers: true }));
       setTab('travellers');
       return;
@@ -312,7 +347,7 @@ export function HotelRequestWizard({ onBack, clearTabBar }: HotelRequestWizardPr
   return (
     <>
       <RequestWizardShell
-        title="Hotel"
+        title="Hotel Request"
         onBack={onBack}
         tabs={tabs}
         activeTab={tab}
@@ -323,6 +358,9 @@ export function HotelRequestWizard({ onBack, clearTabBar }: HotelRequestWizardPr
         summarySecondary={summarySecondary || undefined}
         ctaLabel={tab === 'review' ? 'Send to Godwit' : 'Continue'}
         ctaLoading={submitting}
+        hasUnsavedChanges={hasUnsavedChanges}
+        validationErrorTrigger={validationErrorTrigger}
+        inputActive={cityOpen || hotelOpen}
         onPressSummary={() => setSummaryOpen(true)}
         onPressCta={() => void onContinue()}
         clearTabBar={clearTabBar}
@@ -426,7 +464,10 @@ export function HotelRequestWizard({ onBack, clearTabBar }: HotelRequestWizardPr
               label="NUMBER OF ROOMS"
               helper="How many rooms do you need?"
               value={roomCount}
-              onChange={setRoomCount}
+              onChange={(next) => {
+                setRoomCount(next);
+                clearErrors('roomCount');
+              }}
               min={1}
               max={20}
               error={errors.roomCount}
@@ -466,6 +507,7 @@ export function HotelRequestWizard({ onBack, clearTabBar }: HotelRequestWizardPr
         onSelect={(place) => {
           setCity(place.mainText);
           setPlaceId('placeId' in place ? place.placeId : null);
+          clearErrors('city');
         }}
       />
       <DateRangeSheet
@@ -476,6 +518,7 @@ export function HotelRequestWizard({ onBack, clearTabBar }: HotelRequestWizardPr
         onApply={(a, b) => {
           setCheckIn(a);
           setCheckOut(b);
+          clearErrors('checkIn', 'checkOut');
           setDatesOpen(false);
         }}
       />

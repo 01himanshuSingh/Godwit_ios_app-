@@ -22,6 +22,7 @@ import {
   type HotelSearchParams,
 } from '@/features/hotel-booking/api/hotelSearch';
 import { useLinkedTravellers } from '@/features/hotel-booking/hooks/useLinkedTravellers';
+import { useHomeTabBarBottomInset } from '@/features/home/components/HomeTabBar';
 import { homeContentInset } from '@/features/home/layout/homeContentInset';
 import { requestMainTab } from '@/features/home/tabBar/mainTabSelection';
 import { DateRangeSheet } from '@/features/requests/wizard/sheets/DateRangeSheet';
@@ -53,6 +54,7 @@ export function BookHotelScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const tabBarBottomInset = useHomeTabBarBottomInset();
   const inset = useMemo(() => homeContentInset(width), [width]);
   const isCompact = width < 360;
 
@@ -298,7 +300,10 @@ export function BookHotelScreen() {
         style={styles.scroll}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingHorizontal: inset, paddingBottom: insets.bottom + 36 },
+          {
+            paddingHorizontal: inset,
+            paddingBottom: Math.max(insets.bottom + 36, tabBarBottomInset),
+          },
         ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -317,7 +322,7 @@ export function BookHotelScreen() {
 
         <View style={styles.headerBlock}>
           <View style={styles.titleRow}>
-            <Text style={styles.title}>Find a hotel</Text>
+            <Text style={styles.title}>Find a Hotel</Text>
             <View style={styles.memberBadge}>
               <Text style={styles.memberBadgeText}>Member</Text>
             </View>
@@ -675,7 +680,7 @@ export function BookHotelScreen() {
         visible={datesOpen}
         checkIn={checkIn}
         checkOut={checkOut}
-        title="Select dates"
+        title="Select Dates"
         footerHint={null}
         onClose={() => setDatesOpen(false)}
         onApply={(nextCheckIn, nextCheckOut) => {

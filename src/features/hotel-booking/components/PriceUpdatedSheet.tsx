@@ -20,7 +20,7 @@ export function PriceUpdatedSheet({
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onGoBack}>
       <View style={styles.backdrop}>
         <View style={styles.dialogCard}>
-          <Text style={styles.title}>Price updated to {newTotalFormatted}</Text>
+          <Text style={styles.title}>Price Updated to {newTotalFormatted}</Text>
           <Text style={styles.subtitle}>The rate changed since you searched.</Text>
 
           <View style={styles.actions}>

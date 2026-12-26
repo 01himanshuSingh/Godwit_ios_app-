@@ -51,7 +51,7 @@ export function SupportEmptyCard() {
         </View>
 
         <Text style={[styles.title, { fontSize: narrow ? 20 : 22, lineHeight: narrow ? 26 : 28 }]}>
-          Your desk is preparing
+          Your Desk Is Preparing
         </Text>
         <Text style={styles.body}>
           When Godwit Support is live, you’ll reach your travel team here — private desk dispatch

@@ -1,6 +1,7 @@
 /**
  * Preferred airline picker — cursor-paginated CRM catalog + prefix search.
  */
+import Feather from '@expo/vector-icons/Feather';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -41,6 +42,7 @@ export function AirlinePreferenceSheet({
   onSelect,
 }: AirlinePreferenceSheetProps) {
   const [search, setSearch] = useState('');
+  const [focused, setFocused] = useState(false);
   const [debounced, setDebounced] = useState('');
   const [wasVisible, setWasVisible] = useState(visible);
 
@@ -88,23 +90,40 @@ export function AirlinePreferenceSheet({
     <SheetModal
       visible={visible}
       onClose={onClose}
-      title="Preferred airline"
+      title="Preferred Airline"
       leftAction={{ label: 'Cancel', onPress: onClose }}
-      heightRatio={0.78}
+      heightRatio={0.82}
       fillHeight
       contentStyle={styles.sheetBody}
     >
-      <View style={styles.searchWrap}>
+      <View style={[styles.searchBox, focused && styles.searchBoxFocused]}>
+        <Feather name="search" size={16} color={focused ? colors.forest : colors.muted} />
         <TextInput
           value={search}
           onChangeText={setSearch}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           placeholder="Search airlines"
-          placeholderTextColor="#B5B1A8"
+          placeholderTextColor={colors.muted}
+          selectionColor={colors.forest}
+          cursorColor={colors.forest}
           style={styles.searchInput}
           autoCorrect={false}
           autoCapitalize="words"
+          returnKeyType="search"
           accessibilityLabel="Search airlines"
         />
+        {search.length > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Clear airline search"
+            hitSlop={10}
+            onPress={() => setSearch('')}
+            style={styles.clearBtn}
+          >
+            <Feather name="x" size={16} color={colors.muted} />
+          </Pressable>
+        ) : null}
       </View>
 
       <FlatList
@@ -188,19 +207,39 @@ const styles = StyleSheet.create({
   list: {
     flex: 1,
   },
-  searchWrap: {
-    marginBottom: 8,
-  },
-  searchInput: {
-    minHeight: 44,
-    borderRadius: 10,
+  searchBox: {
+    minHeight: 48,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.border,
+    backgroundColor: '#FAF9F6',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     paddingHorizontal: 14,
-    fontFamily: fontFamily.manrope.regular,
-    fontSize: 15,
-    color: colors.forest,
+    marginBottom: 10,
+  },
+  searchBoxFocused: {
+    borderColor: colors.forest,
+    borderWidth: 1.5,
     backgroundColor: '#FFFFFF',
+  },
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 11,
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 16,
+    lineHeight: 20,
+    color: colors.forest,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
+  },
+  clearBtn: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   row: {
     flexDirection: 'row',

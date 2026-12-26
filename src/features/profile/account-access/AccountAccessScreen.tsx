@@ -71,7 +71,7 @@ export function AccountAccessScreen() {
 
   return (
     <ProfileSectionShell
-      title="Account access"
+      title="Account Access"
       subtitle="Everyone who may use this Godwit account."
       layoutPreset="travellers"
     >
@@ -79,7 +79,7 @@ export function AccountAccessScreen() {
 
       {showEmpty ? (
         <View style={styles.emptyCard}>
-          <Text style={styles.emptyTitle}>No account holders found</Text>
+          <Text style={styles.emptyTitle}>No Account Holders Found</Text>
           <Text style={styles.emptyBody}>
             We couldn’t load who may use this Godwit account. Try again from Profile.
           </Text>

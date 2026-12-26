@@ -50,7 +50,7 @@ export const staticHomeViewModel: HomeViewModel = {
   notificationsCount: 4,
   profileInitials: 'RM',
   upcomingTrips: {
-    title: 'Upcoming trips',
+    title: 'Upcoming Trips',
     dateSummary: '14–21 September',
     partySummary: '4 travelling · 4 services arranged',
     stayLabel: 'Stays & experiences across your bookings',

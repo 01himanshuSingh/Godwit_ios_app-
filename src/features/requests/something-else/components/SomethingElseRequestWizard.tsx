@@ -236,7 +236,7 @@ export function SomethingElseRequestWizard({
   return (
     <>
       <RequestWizardShell
-        title="Something else"
+        title="Something Else"
         onBack={onBack}
         tabs={tabs}
         activeTab={tab}

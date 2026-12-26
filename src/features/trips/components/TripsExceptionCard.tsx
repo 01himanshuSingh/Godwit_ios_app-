@@ -40,7 +40,7 @@ function copyForVariant(
     case 'missing_scope':
       return {
         eyebrow: 'YOUR ACCOUNT',
-        title: 'Sign in required',
+        title: 'Sign In Required',
         body:
           message?.trim() || 'Account details are missing. Please sign in again to see your trips.',
         icon: 'user',
@@ -48,7 +48,7 @@ function copyForVariant(
     case 'missing_sale':
       return {
         eyebrow: 'BOOKING',
-        title: 'Missing reference',
+        title: 'Missing Reference',
         body:
           message?.trim() ||
           'This booking link is incomplete. Return to itinerary and open the trip again.',
@@ -57,7 +57,7 @@ function copyForVariant(
     case 'not_found':
       return {
         eyebrow: 'BOOKING',
-        title: 'Booking not found',
+        title: 'Booking Not Found',
         body:
           message?.trim() || 'We couldn’t find this booking. It may have been moved or removed.',
         icon: 'search',
@@ -66,7 +66,7 @@ function copyForVariant(
     default:
       return {
         eyebrow: 'ITINERARY',
-        title: 'Couldn’t load trips',
+        title: 'Couldn’t Load Trips',
         body:
           message?.trim() ||
           'Something went wrong while loading. Check your connection and try again.',

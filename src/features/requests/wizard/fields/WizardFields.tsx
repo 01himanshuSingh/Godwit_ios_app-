@@ -5,7 +5,7 @@
  */
 import Feather from '@expo/vector-icons/Feather';
 import type { ReactNode } from 'react';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -24,6 +24,7 @@ import { FieldErrorText } from '@/features/requests/components/FieldErrorText';
 import { requestFormFieldChrome } from '@/features/requests/shared/requestFormFieldChrome';
 import { totalTravellers, type TravellerCounts } from '@/features/requests/shared/travellerCounts';
 import type { WizardSummaryRow, WizardTabId } from '@/features/requests/wizard/types';
+import { useWizardScroll } from '@/features/requests/wizard/WizardScrollContext';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -75,7 +76,7 @@ export function createWizardFieldStyles(chrome: WizardFieldChrome) {
       paddingHorizontal: chrome.inputPadH,
       paddingVertical: chrome.inputPadV,
       justifyContent: 'center',
-      backgroundColor: '#FFFFFF',
+      backgroundColor: '#FAF9F6',
     },
     inputRow: {
       minHeight: chrome.inputHeight,
@@ -86,7 +87,7 @@ export function createWizardFieldStyles(chrome: WizardFieldChrome) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
-      backgroundColor: '#FFFFFF',
+      backgroundColor: '#FAF9F6',
     },
     inputRowMain: {
       flex: 1,
@@ -260,10 +261,16 @@ export function createWizardFieldStyles(chrome: WizardFieldChrome) {
       borderColor: colors.border,
       paddingHorizontal: chrome.inputPadH,
       paddingVertical: chrome.inputPadV,
-      fontFamily: fontFamily.manrope.regular,
+      fontFamily: fontFamily.manrope.medium,
       fontSize: chrome.inputSize,
       lineHeight: chrome.inputLineHeight,
       color: colors.forest,
+      backgroundColor: '#FAF9F6',
+      includeFontPadding: false,
+    },
+    textareaFocused: {
+      borderColor: colors.forest,
+      borderWidth: 1.5,
       backgroundColor: '#FFFFFF',
     },
     quickAddLabel: {
@@ -672,6 +679,14 @@ export function NotesTabContent({
   error?: string;
 }) {
   const styles = useWizardFieldStyles();
+  const { scrollFocusedInputIntoView, setInputFocused } = useWizardScroll();
+  const [focused, setFocused] = useState(false);
+  const [inputY, setInputY] = useState<number | undefined>(undefined);
+
+  useEffect(() => {
+    return () => setInputFocused(false);
+  }, [setInputFocused]);
+
   return (
     <View style={styles.stack}>
       <View style={styles.notesHeader}>
@@ -681,10 +696,22 @@ export function NotesTabContent({
       <TextInput
         value={notes}
         onChangeText={onChangeNotes}
+        onLayout={(e) => setInputY(e.nativeEvent.layout.y)}
+        onFocus={() => {
+          setFocused(true);
+          setInputFocused(true);
+          scrollFocusedInputIntoView(inputY);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          setInputFocused(false);
+        }}
         placeholder="Preferences, occasions…"
-        placeholderTextColor="#B5B1A8"
+        placeholderTextColor={colors.muted}
+        selectionColor={colors.forest}
+        cursorColor={colors.forest}
         multiline
-        style={styles.textarea}
+        style={[styles.textarea, focused && styles.textareaFocused]}
         textAlignVertical="top"
       />
       <FieldErrorText message={error} />

@@ -197,7 +197,7 @@ export function CompleteMagicLinkScreen() {
               {isSignupMode ? 'VERIFY YOUR EMAIL' : 'CHECK YOUR EMAIL'}
             </Text>
             <Text style={styles.title}>
-              {isSignupMode ? 'Confirm your email' : 'Complete sign-in'}
+              {isSignupMode ? 'Confirm Your Email' : 'Complete Sign-In'}
             </Text>
             <Text style={styles.subtitle}>
               We sent a {isSignupMode ? 'verification' : 'sign-in'} link to {email || 'your email'}.{' '}

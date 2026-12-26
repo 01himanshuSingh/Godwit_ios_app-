@@ -155,7 +155,7 @@ export function AddTravellerScreen() {
 
   return (
     <ProfileSectionShell
-      title="Add traveller"
+      title="Add Traveller"
       subtitle="Add a family member or companion to this account."
       backLabel="Travellers"
       layoutPreset="requestForm"

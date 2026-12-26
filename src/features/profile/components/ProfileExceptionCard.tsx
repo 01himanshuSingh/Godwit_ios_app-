@@ -28,14 +28,14 @@ function copyForVariant(variant: ProfileExceptionVariant): {
   switch (variant) {
     case 'missing_scope':
       return {
-        title: 'Sign in required',
+        title: 'Sign In Required',
         body: 'Account details are missing. Please sign in again — we won’t show another guest’s profile.',
         icon: 'alert-circle',
         showTelemetry: false,
       };
     case 'not_found':
       return {
-        title: 'Unable to load client profile',
+        title: 'Unable to Load Client Profile',
         body: 'Your profile details are currently unavailable. Secure session connection will re-establish automatically.',
         icon: 'alert-circle',
         showTelemetry: true,
@@ -43,7 +43,7 @@ function copyForVariant(variant: ProfileExceptionVariant): {
     case 'load_error':
     default:
       return {
-        title: 'Unable to load client profile',
+        title: 'Unable to Load Client Profile',
         body: 'Your profile details are currently unavailable. Secure session connection will re-establish automatically.',
         icon: 'alert-circle',
         showTelemetry: true,

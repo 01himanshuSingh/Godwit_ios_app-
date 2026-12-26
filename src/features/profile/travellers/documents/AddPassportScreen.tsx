@@ -123,7 +123,7 @@ export function AddPassportScreen() {
 
   return (
     <ProfileSectionShell
-      title="Add passport"
+      title="Add Passport"
       subtitle="File, issue date and expiry — same as Godwit CRM."
       backLabel="Documents"
       layoutPreset="requestForm"

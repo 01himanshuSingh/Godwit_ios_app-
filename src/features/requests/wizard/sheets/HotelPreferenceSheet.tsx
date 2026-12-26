@@ -1,11 +1,13 @@
 /**
  * Preferred hotel brand picker — cursor-paginated CRM catalog + prefix search.
  */
+import Feather from '@expo/vector-icons/Feather';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   Pressable,
   StyleSheet,
   Text,
@@ -37,7 +39,9 @@ export function HotelPreferenceSheet({
   onClose,
   onSelect,
 }: HotelPreferenceSheetProps) {
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [search, setSearch] = useState('');
+  const [focused, setFocused] = useState(false);
   const [debounced, setDebounced] = useState('');
   const [wasVisible, setWasVisible] = useState(visible);
 
@@ -49,6 +53,15 @@ export function HotelPreferenceSheet({
       setDebounced('');
     }
   }
+
+  // Reliable autofocus after Modal slide presentation on both iOS and Android.
+  useEffect(() => {
+    if (!visible) return;
+    const t = setTimeout(() => {
+      inputRef.current?.focus();
+    }, 120);
+    return () => clearTimeout(t);
+  }, [visible]);
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search.trim()), 280);
@@ -85,35 +98,58 @@ export function HotelPreferenceSheet({
     <SheetModal
       visible={visible}
       onClose={onClose}
-      title="Preferred hotel"
+      title="Preferred Hotel"
       leftAction={{ label: 'Cancel', onPress: onClose }}
-      heightRatio={0.78}
+      heightRatio={0.9}
+      fillHeight
       contentStyle={styles.sheetBody}
     >
-      <View style={styles.searchWrap}>
+      <View style={[styles.searchBox, focused && styles.searchBoxFocused]}>
+        <Feather name="search" size={16} color={focused ? colors.forest : colors.muted} />
         <TextInput
+          ref={inputRef}
           value={search}
           onChangeText={setSearch}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           placeholder="Search brands"
-          placeholderTextColor="#B5B1A8"
+          placeholderTextColor={colors.muted}
+          selectionColor={colors.forest}
+          cursorColor={colors.forest}
           style={styles.searchInput}
+          autoFocus
           autoCorrect={false}
           autoCapitalize="words"
+          returnKeyType="search"
           accessibilityLabel="Search hotel brands"
         />
+        {search.length > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Clear hotel brand search"
+            hitSlop={10}
+            onPress={() => setSearch('')}
+            style={styles.clearBtn}
+          >
+            <Feather name="x" size={16} color={colors.muted} />
+          </Pressable>
+        ) : null}
       </View>
 
       <FlatList
         style={styles.list}
+        contentContainerStyle={styles.listContent}
         data={brands}
         keyExtractor={(item) => item.brandId}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
         onEndReached={onEndReached}
         onEndReachedThreshold={0.35}
         ListHeaderComponent={
           <Pressable
             style={styles.row}
             onPress={() => {
+              Keyboard.dismiss();
               onSelect({ name: '', brandId: null });
               onClose();
             }}
@@ -148,6 +184,7 @@ export function HotelPreferenceSheet({
             <Pressable
               style={styles.row}
               onPress={() => {
+                Keyboard.dismiss();
                 onSelect({ name: item.name, brandId: item.brandId });
                 onClose();
               }}
@@ -169,24 +206,47 @@ export function HotelPreferenceSheet({
 const styles = StyleSheet.create({
   sheetBody: {
     flex: 1,
-    minHeight: 320,
+    minHeight: 0,
   },
   list: {
     flex: 1,
   },
-  searchWrap: {
-    marginBottom: 8,
+  listContent: {
+    paddingBottom: 24,
   },
-  searchInput: {
-    minHeight: 44,
-    borderRadius: 10,
+  searchBox: {
+    minHeight: 48,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.border,
+    backgroundColor: '#FAF9F6',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     paddingHorizontal: 14,
-    fontFamily: fontFamily.manrope.regular,
-    fontSize: 15,
-    color: colors.forest,
+    marginBottom: 10,
+  },
+  searchBoxFocused: {
+    borderColor: colors.forest,
+    borderWidth: 1.5,
     backgroundColor: '#FFFFFF',
+  },
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 11,
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 16,
+    lineHeight: 20,
+    color: colors.forest,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
+  },
+  clearBtn: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   row: {
     flexDirection: 'row',

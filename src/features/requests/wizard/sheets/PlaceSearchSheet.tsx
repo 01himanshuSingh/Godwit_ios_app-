@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import Feather from '@expo/vector-icons/Feather';
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -38,7 +40,9 @@ export function PlaceSearchSheet({
   onClose,
   onSelect,
 }: PlaceSearchSheetProps) {
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [query, setQuery] = useState(initialQuery);
+  const [focused, setFocused] = useState(false);
   const [loading, setLoading] = useState(false);
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [wasVisible, setWasVisible] = useState(visible);
@@ -53,6 +57,15 @@ export function PlaceSearchSheet({
       setLoading(false);
     }
   }
+
+  // Reliable autofocus after Modal slide presentation on both iOS and Android.
+  useEffect(() => {
+    if (!visible) return;
+    const t = setTimeout(() => {
+      inputRef.current?.focus();
+    }, 120);
+    return () => clearTimeout(t);
+  }, [visible]);
 
   const canSearch = visible && configured && query.trim().length >= 2;
   const shownSuggestions = canSearch ? suggestions : [];
@@ -85,27 +98,54 @@ export function PlaceSearchSheet({
       onClose={onClose}
       title={title}
       leftAction={{ label: 'Cancel', onPress: onClose }}
+      heightRatio={0.9}
+      fillHeight
+      contentStyle={styles.sheetBody}
     >
-      <View style={styles.searchWrap}>
+      <View style={[styles.searchBox, focused && styles.searchBoxFocused]}>
+        <Feather name="search" size={16} color={focused ? colors.forest : colors.muted} />
         <TextInput
+          ref={inputRef}
           value={query}
           onChangeText={setQuery}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           placeholder={placeholder}
-          placeholderTextColor="#B5B1A8"
+          placeholderTextColor={colors.muted}
           autoFocus
+          autoCorrect={false}
+          returnKeyType="search"
+          selectionColor={colors.forest}
+          cursorColor={colors.forest}
           style={styles.searchInput}
           accessibilityLabel={title}
         />
         {loading && canSearch ? (
-          <ActivityIndicator style={styles.spinner} color={colors.accent} />
+          <ActivityIndicator size="small" color={colors.accent} />
+        ) : query.length > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Clear search"
+            hitSlop={10}
+            onPress={() => setQuery('')}
+            style={styles.clearBtn}
+          >
+            <Feather name="x" size={16} color={colors.muted} />
+          </Pressable>
         ) : null}
       </View>
 
-      <ScrollView keyboardShouldPersistTaps="handled">
+      <ScrollView
+        style={styles.list}
+        contentContainerStyle={styles.listContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         {query.trim().length > 0 ? (
           <Pressable
             style={styles.row}
             onPress={() => {
+              Keyboard.dismiss();
               onSelect({ mainText: query.trim(), placeId: null });
               onClose();
             }}
@@ -119,6 +159,7 @@ export function PlaceSearchSheet({
             key={item.placeId}
             style={styles.row}
             onPress={() => {
+              Keyboard.dismiss();
               onSelect(item);
               onClose();
             }}
@@ -133,25 +174,49 @@ export function PlaceSearchSheet({
 }
 
 const styles = StyleSheet.create({
-  searchWrap: {
-    marginBottom: 8,
-    position: 'relative',
+  sheetBody: {
+    flex: 1,
+    minHeight: 0,
   },
-  searchInput: {
-    minHeight: 44,
-    borderRadius: 10,
+  searchBox: {
+    minHeight: 48,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.border,
+    backgroundColor: '#FAF9F6',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     paddingHorizontal: 14,
-    fontFamily: fontFamily.manrope.regular,
-    fontSize: 15,
-    color: colors.forest,
+    marginBottom: 10,
+  },
+  searchBoxFocused: {
+    borderColor: colors.forest,
+    borderWidth: 1.5,
     backgroundColor: '#FFFFFF',
   },
-  spinner: {
-    position: 'absolute',
-    right: 14,
-    top: 16,
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 11,
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 16,
+    lineHeight: 20,
+    color: colors.forest,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
+  },
+  clearBtn: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  list: {
+    flex: 1,
+  },
+  listContent: {
+    paddingBottom: 24,
   },
   row: {
     paddingVertical: 14,

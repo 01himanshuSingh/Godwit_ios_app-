@@ -604,7 +604,7 @@ export function FlightRequestWizard({ onBack, clearTabBar }: FlightRequestWizard
 
       <PlaceSearchSheet
         visible={placeSheet === 'from'}
-        title="Flying from"
+        title="Flying From"
         placeholder="Search airports"
         initialQuery={flyingFrom}
         placeType="airport"
@@ -616,7 +616,7 @@ export function FlightRequestWizard({ onBack, clearTabBar }: FlightRequestWizard
       />
       <PlaceSearchSheet
         visible={placeSheet === 'to'}
-        title="Flying to"
+        title="Flying To"
         placeholder="Search airports"
         initialQuery={flyingTo}
         placeType="airport"
@@ -650,7 +650,7 @@ export function FlightRequestWizard({ onBack, clearTabBar }: FlightRequestWizard
       />
       <OptionListSheet
         visible={cabinOpen}
-        title="Cabin class"
+        title="Cabin Class"
         options={cabinOptions}
         value={cabinClass}
         onClose={() => setCabinOpen(false)}

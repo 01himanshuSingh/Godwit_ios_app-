@@ -1,7 +1,15 @@
 import Feather from '@expo/vector-icons/Feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import type { ComponentProps } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState, type ComponentProps } from 'react';
+import {
+  Keyboard,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useHomeTabBarVisibility } from '@/features/home/tabBar/HomeTabBarVisibility';
@@ -30,11 +38,20 @@ const RIGHT_TABS: SideTabItem[] = [
   { key: 'profile', label: 'Profile', icon: 'user' },
 ];
 
-/** Content row height above the home-indicator safe area. */
-export const HOME_TAB_BAR_CONTENT_HEIGHT = 56;
+/** Content row height inside the floating pill. */
+export const HOME_TAB_BAR_CONTENT_HEIGHT = 58;
 
-/** How far the center + sits above the tab row (for layout clearance if needed). */
-export const HOME_TAB_BAR_CENTER_LIFT = 18;
+/** Subtle elevation of the center + button above the pill row. */
+export const HOME_TAB_BAR_CENTER_LIFT = 8;
+
+/**
+ * Dynamic bottom scroll padding so the last item on any scrollable screen
+ * clears the absolutely positioned floating HomeTabBar cleanly on every device.
+ */
+export function useHomeTabBarBottomInset(extra = 20): number {
+  const insets = useSafeAreaInsets();
+  return HOME_TAB_BAR_CONTENT_HEIGHT + 24 + Math.max(insets.bottom, 10) + extra;
+}
 
 type HomeTabBarProps = {
   activeTab?: string;
@@ -46,31 +63,35 @@ function TabIcon({
   icon,
   tint,
   active,
+  size,
 }: {
   tabKey: string;
   icon?: FeatherIconName;
   tint: string;
   active: boolean;
+  size: number;
 }) {
   if (tabKey === 'trips') {
     return (
       <View style={styles.tripsIconTilt}>
-        <Ionicons name={active ? 'airplane' : 'airplane-outline'} size={22} color={tint} />
+        <Ionicons name={active ? 'airplane' : 'airplane-outline'} size={size} color={tint} />
       </View>
     );
   }
 
-  return <Feather name={icon ?? 'circle'} size={22} color={tint} />;
+  return <Feather name={icon ?? 'circle'} size={size} color={tint} />;
 }
 
 function SideTab({
   tab,
   activeTab,
   onTabPress,
+  compact,
 }: {
   tab: SideTabItem;
   activeTab: string;
   onTabPress?: (tabKey: string) => void;
+  compact: boolean;
 }) {
   const isActive = tab.key === activeTab;
   const tint = isActive ? colors.forest : colors.muted;
@@ -83,10 +104,21 @@ function SideTab({
       onPress={() => onTabPress?.(tab.key)}
       style={({ pressed }) => [styles.tabPressable, pressed && styles.tabPressed]}
     >
-      <View style={[styles.tab, isActive && styles.tabActive]}>
-        <TabIcon tabKey={tab.key} icon={tab.icon} tint={tint} active={isActive} />
+      <View style={[styles.tab, compact && styles.tabCompact, isActive && styles.tabActive]}>
+        <TabIcon
+          tabKey={tab.key}
+          icon={tab.icon}
+          tint={tint}
+          active={isActive}
+          size={compact ? 19 : 21}
+        />
         <Text
-          style={[styles.tabLabel, { color: tint }, isActive && styles.tabLabelActive]}
+          style={[
+            styles.tabLabel,
+            compact && styles.tabLabelCompact,
+            { color: tint },
+            isActive && styles.tabLabelActive,
+          ]}
           numberOfLines={1}
         >
           {tab.label}
@@ -96,38 +128,85 @@ function SideTab({
   );
 }
 
+/**
+ * Floating transparent-overlay bottom tab dock.
+ * Outer container is `position: 'absolute'` with `backgroundColor: 'transparent'`
+ * and `pointerEvents="box-none"` so content scrolls seamlessly behind/around the dock
+ * with no opaque bottom shelf.
+ */
 export function HomeTabBar({ activeTab = 'home', onTabPress }: HomeTabBarProps) {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const { suppressed } = useHomeTabBarVisibility();
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  const compact = width < 360;
   const bottomOffset = Math.max(insets.bottom, 10) + 4;
   const requestActive = activeTab === 'requests';
 
-  if (suppressed) {
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardOpen(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  if (suppressed || keyboardOpen) {
     return null;
   }
 
   return (
-    <View style={[styles.wrapper, { paddingBottom: bottomOffset }]} pointerEvents="box-none">
-      <View style={styles.pill} accessibilityRole="tablist">
-        <View style={styles.row}>
+    <View
+      style={[
+        styles.wrapper,
+        {
+          paddingBottom: bottomOffset,
+          paddingHorizontal: compact ? 10 : 16,
+        },
+      ]}
+      pointerEvents="box-none"
+    >
+      <View style={[styles.pill, compact && styles.pillCompact]} accessibilityRole="tablist">
+        <View style={[styles.row, compact && styles.rowCompact]}>
           {LEFT_TABS.map((tab) => (
-            <SideTab key={tab.key} tab={tab} activeTab={activeTab} onTabPress={onTabPress} />
+            <SideTab
+              key={tab.key}
+              tab={tab}
+              activeTab={activeTab}
+              onTabPress={onTabPress}
+              compact={compact}
+            />
           ))}
 
-          <View style={styles.centerSlot}>
+          <View style={[styles.centerSlot, compact && styles.centerSlotCompact]}>
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ selected: requestActive }}
               accessibilityLabel="New request"
               onPress={() => onTabPress?.('requests')}
-              style={({ pressed }) => [styles.centerPressable, pressed && styles.centerPressed]}
+              style={({ pressed }) => [
+                styles.centerPressable,
+                compact && styles.centerPressableCompact,
+                pressed && styles.centerPressed,
+              ]}
             >
-              <View style={[styles.centerButton, requestActive && styles.centerButtonActive]}>
-                <Feather name="plus" size={24} color={colors.primaryForeground} />
+              <View
+                style={[
+                  styles.centerButton,
+                  compact && styles.centerButtonCompact,
+                  requestActive && styles.centerButtonActive,
+                ]}
+              >
+                <Feather name="plus" size={compact ? 21 : 23} color={colors.primaryForeground} />
               </View>
               <Text
                 style={[
                   styles.centerLabel,
+                  compact && styles.tabLabelCompact,
                   requestActive ? styles.centerLabelActive : styles.centerLabelIdle,
                 ]}
                 numberOfLines={1}
@@ -138,7 +217,13 @@ export function HomeTabBar({ activeTab = 'home', onTabPress }: HomeTabBarProps) 
           </View>
 
           {RIGHT_TABS.map((tab) => (
-            <SideTab key={tab.key} tab={tab} activeTab={activeTab} onTabPress={onTabPress} />
+            <SideTab
+              key={tab.key}
+              tab={tab}
+              activeTab={activeTab}
+              onTabPress={onTabPress}
+              compact={compact}
+            />
           ))}
         </View>
       </View>
@@ -148,35 +233,44 @@ export function HomeTabBar({ activeTab = 'home', onTabPress }: HomeTabBarProps) 
 
 const styles = StyleSheet.create({
   wrapper: {
-    width: '100%',
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 6,
     backgroundColor: 'transparent',
     overflow: 'visible',
     zIndex: 20,
   },
   pill: {
     width: '100%',
-    maxWidth: 440,
+    maxWidth: 420,
     borderRadius: 999,
-    backgroundColor: colors.card,
+    backgroundColor:
+      Platform.OS === 'ios' ? 'rgba(250, 249, 246, 0.88)' : 'rgba(250, 249, 246, 0.94)',
     borderWidth: 1,
-    borderColor: colors.headerBorder,
+    borderColor: 'rgba(27, 41, 21, 0.09)',
     paddingHorizontal: 8,
     paddingVertical: 4,
     overflow: 'visible',
     shadowColor: '#1B2915',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.12,
-    shadowRadius: 20,
-    elevation: 10,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.14,
+    shadowRadius: 24,
+    elevation: 12,
+  },
+  pillCompact: {
+    paddingHorizontal: 6,
+    paddingVertical: 3,
   },
   row: {
     height: HOME_TAB_BAR_CONTENT_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
     overflow: 'visible',
+  },
+  rowCompact: {
+    height: 54,
   },
   tabPressable: {
     flex: 1,
@@ -195,8 +289,12 @@ const styles = StyleSheet.create({
     gap: 2,
     paddingHorizontal: 6,
   },
+  tabCompact: {
+    height: 42,
+    paddingHorizontal: 4,
+  },
   tabActive: {
-    backgroundColor: '#F1EDE4',
+    backgroundColor: 'rgba(27, 41, 21, 0.08)',
   },
   tripsIconTilt: {
     transform: [{ rotate: '-45deg' }],
@@ -207,38 +305,53 @@ const styles = StyleSheet.create({
     lineHeight: 12,
     letterSpacing: 0.1,
   },
+  tabLabelCompact: {
+    fontSize: 9.5,
+    lineHeight: 11,
+  },
   tabLabelActive: {
     fontFamily: fontFamily.manrope.semibold,
   },
   centerSlot: {
-    width: 68,
+    width: 64,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'visible',
   },
+  centerSlotCompact: {
+    width: 56,
+  },
   centerPressable: {
     alignItems: 'center',
-    marginTop: -HOME_TAB_BAR_CENTER_LIFT + 4,
-    gap: 3,
+    marginTop: -HOME_TAB_BAR_CENTER_LIFT,
+    gap: 2,
+  },
+  centerPressableCompact: {
+    marginTop: -6,
   },
   centerPressed: {
     opacity: 0.88,
     transform: [{ scale: 0.95 }],
   },
   centerButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: colors.forest,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: colors.card,
+    borderWidth: 2.5,
+    borderColor: '#FAF9F6',
     shadowColor: '#1B2915',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.22,
+    shadowOpacity: 0.2,
     shadowRadius: 8,
     elevation: 6,
+  },
+  centerButtonCompact: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
   },
   centerButtonActive: {
     backgroundColor: colors.accent,

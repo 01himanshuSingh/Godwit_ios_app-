@@ -61,7 +61,7 @@ export const PROFILE_MENU_ITEMS: readonly ProfileMenuItemDef[] = [
   },
   {
     id: 'account-access',
-    title: 'Account access',
+    title: 'Account Access',
     subtitle: 'Executive assistants & delegate rights',
     icon: 'user-check',
     href: '/profile/account-access',

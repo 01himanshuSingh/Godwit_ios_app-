@@ -18,8 +18,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-
+import { useHomeTabBarBottomInset } from '@/features/home/components/HomeTabBar';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -314,7 +313,7 @@ export function ProfileSectionShell({
   children,
 }: ProfileSectionShellProps) {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
+  const tabBarBottomInset = useHomeTabBarBottomInset();
   const { width } = useWindowDimensions();
   const layout = useMemo(() => layoutForWidth(width, layoutPreset), [width, layoutPreset]);
   const heading = title?.trim() || '';
@@ -322,7 +321,7 @@ export function ProfileSectionShell({
   const showSubtitleRow = Boolean(subtitle) || Boolean(subtitleTrailing);
   const useSticky = Boolean(stickyHeader);
   const contentMaxWidth = Math.min(width, width >= 768 ? 680 : width);
-  const bottomPad = Math.max(insets.bottom, 16) + 24 + contentBottomInset;
+  const bottomPad = tabBarBottomInset + contentBottomInset;
 
   const handleBack = () => {
     if (onBack) {

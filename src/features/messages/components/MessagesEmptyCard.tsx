@@ -51,7 +51,7 @@ export function MessagesEmptyCard() {
         </View>
 
         <Text style={[styles.title, { fontSize: narrow ? 20 : 22, lineHeight: narrow ? 26 : 28 }]}>
-          Conversations arrive soon
+          Conversations Arrive Soon
         </Text>
         <Text style={styles.body}>
           When messaging is live, you’ll talk with your Godwit travel team here — trip questions,

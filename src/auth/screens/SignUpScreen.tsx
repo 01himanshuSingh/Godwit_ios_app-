@@ -198,7 +198,7 @@ export function SignUpScreen() {
               {isDetailsStep ? 'STEP 2 OF 2 · YOUR DETAILS' : 'STEP 1 OF 2 · CREATE ACCOUNT'}
             </Text>
             <Text style={styles.title}>
-              {isDetailsStep ? 'Finish your profile' : 'Join Godwit'}
+              {isDetailsStep ? 'Finish Your Profile' : 'Join Godwit'}
             </Text>
             <Text style={styles.subtitle}>
               {isDetailsStep
