@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
-import { Alert } from 'react-native';
+
+import { GodwitAlert as Alert } from '@/ui/feedback/feedbackStore';
 
 import type { AppRequest, AppServiceCategory } from '@/lib/firebase/enquiries';
 import {

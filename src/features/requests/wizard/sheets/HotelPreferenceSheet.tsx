@@ -21,6 +21,7 @@ import {
   HOTEL_BRANDS_PAGE_SIZE,
   type HotelBrand,
 } from '@/lib/firebase/masterData';
+import { GodwitExceptionCard } from '@/ui/feedback/GodwitExceptionCard';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -163,13 +164,17 @@ export function HotelPreferenceSheet({
         ListEmptyComponent={
           brandsQuery.isPending ? (
             <ActivityIndicator color={colors.accent} style={styles.loader} />
+          ) : brandsQuery.isError ? (
+            <GodwitExceptionCard
+              compact
+              title="Unable to Load Hotels"
+              message="Please try again, or continue with no hotel preference."
+              isRetrying={brandsQuery.isFetching}
+              onRetry={() => void brandsQuery.refetch()}
+            />
           ) : (
             <Text style={styles.empty}>
-              {brandsQuery.isError
-                ? 'Could not load hotel brands.'
-                : debounced
-                  ? 'No brands match that search.'
-                  : 'No hotel brands in catalog yet.'}
+              {debounced ? 'No brands match that search.' : 'No hotel brands in catalog yet.'}
             </Text>
           )
         }

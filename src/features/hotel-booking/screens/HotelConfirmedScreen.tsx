@@ -7,7 +7,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Linking,
   Pressable,
   ScrollView,
@@ -16,6 +15,8 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+
+import { GodwitAlert as Alert, showToast } from '@/ui/feedback/feedbackStore';
 
 import {
   getSelectedRoomRateForCheckout,
@@ -243,6 +244,7 @@ export function HotelConfirmedScreen() {
     try {
       await Clipboard.setStringAsync(value);
       setCopiedKey(key);
+      showToast({ title: 'Copied', message: 'Copied to your clipboard.', tone: 'success' });
       setTimeout(() => setCopiedKey((current) => (current === key ? null : current)), 1600);
     } catch {
       Alert.alert('Copy failed', 'Could not copy this value.');
@@ -956,18 +958,18 @@ const styles = StyleSheet.create({
   cancelLinkText: {
     fontFamily: fontFamily.manrope.medium,
     fontSize: 13,
-    color: '#8B2635',
+    color: '#80513F',
   },
   canceledBadge: {
     alignItems: 'center',
     paddingVertical: 8,
     borderRadius: 12,
-    backgroundColor: '#FDECEC',
+    backgroundColor: '#F7F1E8',
   },
   canceledBadgeText: {
     fontFamily: fontFamily.manrope.semibold,
     fontSize: 13,
-    color: '#8B2635',
+    color: '#80513F',
   },
   cancelModalBackdrop: {
     flex: 1,
@@ -1017,7 +1019,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   cancelConfirmBtn: {
-    backgroundColor: '#8B2635',
+    backgroundColor: '#80513F',
     borderRadius: 999,
     minHeight: 48,
     alignItems: 'center',

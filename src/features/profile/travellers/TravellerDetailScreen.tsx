@@ -12,7 +12,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+
+import { GodwitAlert as Alert } from '@/ui/feedback/feedbackStore';
 
 import { ProfileSectionShell } from '@/features/profile/components/ProfileSectionShell';
 import { AirlinesCard } from '@/features/profile/travellers/components/AirlinesCard';

@@ -7,7 +7,7 @@
 
 import { doc, getDoc } from 'firebase/firestore';
 
-import { getCrmMobileEncryptionKey } from '@/lib/crypto/crmMobileEncryptionKey';
+import { resolveCrmMobileEncryptionKey } from '@/lib/crypto/crmMobileEncryptionKey';
 import { decryptMobile } from '@/lib/crypto/decryptMobile';
 import { mapTravellerPersonalDetails } from '@/lib/firebase/customers/mapTravellerPersonalDetails';
 import type {
@@ -17,8 +17,9 @@ import type {
 import { db } from '@/lib/firebase/firestore';
 import { withFirestoreRetry } from '@/lib/firebase/withFirestoreRetry';
 
-function withDecryptedMobile(data: Record<string, unknown>): Record<string, unknown> {
-  const key = getCrmMobileEncryptionKey();
+async function withDecryptedMobile(
+  data: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
   const cipher =
     (typeof data.mobile === 'string' && data.mobile) ||
     (typeof data.phone === 'string' && data.phone) ||
@@ -26,7 +27,17 @@ function withDecryptedMobile(data: Record<string, unknown>): Record<string, unkn
     '';
   if (!cipher) return data;
 
-  const plain = decryptMobile(cipher, key);
+  let plain = cipher;
+  if (cipher.startsWith('U2FsdGVkX1')) {
+    try {
+      const key = await resolveCrmMobileEncryptionKey();
+      plain = decryptMobile(cipher, key);
+      if (plain.startsWith('U2FsdGVkX1')) plain = '';
+    } catch {
+      // Keep the rest of the traveller visible without displaying encrypted text.
+      plain = '';
+    }
+  }
   return {
     ...data,
     mobile: plain,
@@ -47,7 +58,7 @@ export async function getTravellerPersonalDetails(
     const ref = doc(db, 'admins', aid, 'customers', cid);
     const snap = await getDoc(ref);
     if (!snap.exists()) return null;
-    return mapTravellerPersonalDetails(cid, withDecryptedMobile(snap.data()), ref.path);
+    return mapTravellerPersonalDetails(cid, await withDecryptedMobile(snap.data()), ref.path);
   });
 }
 

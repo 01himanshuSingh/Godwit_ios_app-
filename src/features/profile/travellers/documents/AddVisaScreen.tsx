@@ -8,13 +8,14 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from 'react-native';
+
+import { GodwitAlert as Alert } from '@/ui/feedback/feedbackStore';
 
 import { ProfileSectionShell } from '@/features/profile/components/ProfileSectionShell';
 import { promptPickTravellerDocFile } from '@/features/profile/travellers/documents/pickTravellerDocFile';
@@ -250,7 +251,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.manrope.regular,
     fontSize: 12,
     lineHeight: 16,
-    color: '#B42318',
+    color: '#8F4A3C',
   },
   savePressable: { width: '100%', marginTop: 8 },
   saveButton: {

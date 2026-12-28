@@ -471,7 +471,7 @@ export function HotelReviewScreen() {
 
               {freezeError ? (
                 <View style={styles.freezeErrorBanner} accessibilityRole="alert">
-                  <Feather name="alert-circle" size={15} color="#8B2635" />
+                  <Feather name="alert-circle" size={15} color="#80513F" />
                   <Text style={styles.freezeErrorText}>{freezeError}</Text>
                 </View>
               ) : null}
@@ -841,9 +841,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 8,
-    backgroundColor: '#FDECEC',
+    backgroundColor: '#F7F1E8',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#F5C2C7',
+    borderColor: '#DDD0BA',
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -853,7 +853,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.manrope.medium,
     fontSize: 13,
     lineHeight: 18,
-    color: '#8B2635',
+    color: '#80513F',
   },
   ctaPressed: {
     opacity: 0.88,

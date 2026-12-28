@@ -851,7 +851,7 @@ export function HotelCancelScreen() {
 
             {inlineError ? (
               <View style={styles.errorBanner}>
-                <Feather name="alert-circle" size={16} color="#8B2635" />
+                <Feather name="alert-circle" size={16} color="#80513F" />
                 <Text style={styles.errorBannerText}>{inlineError}</Text>
               </View>
             ) : null}
@@ -1034,7 +1034,7 @@ const styles = StyleSheet.create({
     color: '#7A5413',
   },
   badgeTextRose: {
-    color: '#8B2635',
+    color: '#80513F',
   },
   warningText: {
     fontFamily: fontFamily.manrope.medium,
@@ -1159,10 +1159,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,
-    backgroundColor: '#FDECEC',
+    backgroundColor: '#F7F1E8',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#F3C2C7',
+    borderColor: '#DDD0BA',
     padding: 12,
   },
   errorBannerText: {
@@ -1170,7 +1170,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.manrope.medium,
     fontSize: 13,
     lineHeight: 19,
-    color: '#8B2635',
+    color: '#80513F',
   },
   actionsBlock: {
     gap: 12,

@@ -3,7 +3,7 @@ import 'react-native-gesture-handler';
 import { Stack, useRouter, useSegments, type ErrorBoundaryProps } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { AuthGate } from '@/auth/components/AuthGate';
 import { AppChromeHeader } from '@/features/home/components/AppChromeHeader';
@@ -18,6 +18,8 @@ import {
 } from '@/features/home/tabBar/mainTabSelection';
 import { AppProviders } from '@/providers/AppProviders';
 import { GodwitBootGate } from '@/ui/boot/GodwitBootGate';
+import { GodwitExceptionCard } from '@/ui/feedback/GodwitExceptionCard';
+import { GodwitFeedbackHost } from '@/ui/feedback/GodwitFeedbackHost';
 import { colors } from '@/ui/tokens/colors';
 
 function resolveActiveFooterTab(segments: string[], mainTab: MainTabKey): MainTabKey {
@@ -96,6 +98,7 @@ export default function RootLayout() {
       <GodwitBootGate>
         <RootNavigation />
       </GodwitBootGate>
+      <GodwitFeedbackHost />
     </AppProviders>
   );
 }
@@ -103,12 +106,13 @@ export default function RootLayout() {
 export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
   return (
     <View style={styles.errorRoot}>
-      <Text style={styles.errorTitle}>Something went wrong</Text>
-      <Pressable onPress={retry} style={styles.pressable}>
-        <View style={styles.errorButton}>
-          <Text style={styles.errorButtonText}>Retry</Text>
-        </View>
-      </Pressable>
+      <GodwitExceptionCard
+        eyebrow="GODWIT"
+        icon="compass"
+        title="Something Went Wrong"
+        message="We couldn’t display this screen. Please try again to continue."
+        onRetry={() => void retry()}
+      />
     </View>
   );
 }
@@ -130,19 +134,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 24,
     backgroundColor: colors.background,
-  },
-  errorTitle: {
-    fontSize: 18,
-    marginBottom: 12,
-    color: colors.forest,
-  },
-  pressable: {},
-  errorButton: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: colors.forest,
-  },
-  errorButtonText: {
-    color: colors.primaryForeground,
   },
 });

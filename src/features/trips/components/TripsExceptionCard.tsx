@@ -2,19 +2,9 @@
  * Trips list / detail exception surface — Godwit card matching TripsEmptyCard.
  * Visual styles on View; Pressable is a plain touch wrapper.
  */
-import Feather from '@expo/vector-icons/Feather';
-import type { ComponentProps } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
-import { colors } from '@/ui/tokens/colors';
-import { fontFamily } from '@/ui/tokens/typography';
+import { GodwitExceptionCard, type GodwitExceptionIcon } from '@/ui/feedback/GodwitExceptionCard';
 
 export type TripsExceptionVariant = 'load_error' | 'missing_scope' | 'missing_sale' | 'not_found';
 
@@ -30,7 +20,7 @@ type TripsExceptionCardProps = {
   embedded?: boolean;
 };
 
-type FeatherIconName = ComponentProps<typeof Feather>['name'];
+type FeatherIconName = GodwitExceptionIcon;
 
 function copyForVariant(
   variant: TripsExceptionVariant,
@@ -97,120 +87,28 @@ export function TripsExceptionCard({
         { paddingHorizontal: embedded ? 0 : pagePad },
       ]}
     >
-      <View style={styles.card}>
-        <View style={styles.iconWell}>
-          <Feather name={copy.icon} size={22} color={colors.forest} />
-        </View>
-
-        <Text style={styles.eyebrow}>{copy.eyebrow}</Text>
-        <Text style={styles.title} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.85}>
-          {title}
-        </Text>
-        <Text style={styles.body}>{copy.body}</Text>
-
-        {showRetry ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={isRetrying ? 'Retrying' : 'Retry'}
-            disabled={isRetrying}
-            onPress={onRetry}
-            style={styles.pressable}
-          >
-            <View style={[styles.cta, isRetrying && styles.ctaDisabled]}>
-              {isRetrying ? (
-                <ActivityIndicator size="small" color={colors.forest} />
-              ) : (
-                <>
-                  <Text style={styles.ctaLabel}>Retry</Text>
-                  <Feather name="refresh-cw" size={13} color={colors.forest} />
-                </>
-              )}
-            </View>
-          </Pressable>
-        ) : null}
-      </View>
+      <GodwitExceptionCard
+        eyebrow={copy.eyebrow}
+        title={title}
+        message={copy.body}
+        icon={copy.icon}
+        compact={embedded}
+        isRetrying={isRetrying}
+        onRetry={showRetry ? onRetry : undefined}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: {
-    flex: 1,
-    paddingTop: 28,
-    justifyContent: 'flex-start',
+    width: '100%',
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingVertical: 24,
   },
   wrapEmbedded: {
-    flex: 0,
-    paddingTop: 8,
-    paddingBottom: 8,
-  },
-  card: {
-    alignItems: 'center',
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.card,
-    paddingHorizontal: 20,
-    paddingTop: 36,
-    paddingBottom: 28,
-    gap: 10,
-  },
-  iconWell: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.sand,
-    marginBottom: 4,
-  },
-  eyebrow: {
-    fontFamily: fontFamily.manrope.semibold,
-    fontSize: 10,
-    letterSpacing: 10 * 0.16,
-    textTransform: 'uppercase',
-    color: colors.muted,
-    textAlign: 'center',
-  },
-  title: {
-    alignSelf: 'stretch',
-    fontFamily: fontFamily.cormorant.medium,
-    fontSize: 22,
-    lineHeight: 26,
-    color: colors.forest,
-    textAlign: 'center',
-  },
-  body: {
-    fontFamily: fontFamily.manrope.regular,
-    fontSize: 13,
-    lineHeight: 18,
-    color: colors.muted,
-    textAlign: 'center',
-    maxWidth: 300,
-  },
-  pressable: {
-    marginTop: 10,
-  },
-  cta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    minHeight: 40,
-    minWidth: 108,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.forest,
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 22,
-    paddingVertical: 11,
-  },
-  ctaDisabled: {
-    opacity: 0.7,
-  },
-  ctaLabel: {
-    fontFamily: fontFamily.manrope.semibold,
-    fontSize: 13,
-    color: colors.forest,
+    flexGrow: 0,
+    paddingVertical: 0,
   },
 });

@@ -128,7 +128,28 @@ export function TravellersScreen() {
       {showEmpty ? <TravellersEmptyCard onAddTraveller={openAddTraveller} /> : null}
 
       {showList ? (
-        <TravellerListCard travellers={travellers} onPressTraveller={openTraveller} />
+        <>
+          <TravellerListCard travellers={travellers} onPressTraveller={openTraveller} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Add a new traveller"
+            onPress={openAddTraveller}
+            style={styles.addCardPressable}
+          >
+            <View style={styles.addCard}>
+              <View style={styles.addCardIcon}>
+                <Feather name="user-plus" size={18} color={colors.forest} />
+              </View>
+              <View style={styles.addCardCopy}>
+                <Text style={styles.addCardTitle}>Add New Traveller</Text>
+                <Text style={styles.addCardDescription}>
+                  Save a family member or companion to your account.
+                </Text>
+              </View>
+              <Feather name="chevron-right" size={16} color={colors.muted} />
+            </View>
+          </Pressable>
+        </>
       ) : null}
     </ProfileSectionShell>
   );
@@ -151,5 +172,43 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     color: colors.forest,
+  },
+  addCardPressable: {
+    width: '100%',
+    marginTop: 4,
+  },
+  addCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 16,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+  },
+  addCardIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.sand,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addCardCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  addCardTitle: {
+    fontFamily: fontFamily.cormorant.medium,
+    fontSize: 21,
+    lineHeight: 25,
+    color: colors.forest,
+  },
+  addCardDescription: {
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.muted,
   },
 });

@@ -32,6 +32,8 @@ type RequestFormFieldProps = {
   returnKeyType?: TextInputProps['returnKeyType'];
   accessibilityLabel?: string;
   error?: string | null;
+  editable?: boolean;
+  maxLength?: number;
 };
 
 function RequestFormFieldComponent({
@@ -48,6 +50,8 @@ function RequestFormFieldComponent({
   returnKeyType = 'done',
   accessibilityLabel,
   error,
+  editable = true,
+  maxLength,
 }: RequestFormFieldProps) {
   const { width } = useWindowDimensions();
   const chrome = useMemo(() => requestFormFieldChrome(width), [width]);
@@ -76,6 +80,8 @@ function RequestFormFieldComponent({
       <TextInput
         value={value}
         onChangeText={onChangeText}
+        editable={editable}
+        maxLength={maxLength}
         placeholder={placeholder}
         placeholderTextColor={colors.muted}
         selectionColor={colors.forest}

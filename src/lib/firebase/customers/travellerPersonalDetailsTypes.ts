@@ -13,6 +13,8 @@ export type TravellerPersonalDetails = {
   email: string | null;
   telephone: string | null;
   mobileCountryCode: string | null;
+  address?: string | null;
+  alternateMobile?: string | null;
   /** e.g. "India · born 12 April 1978" — only parts that exist */
   summaryLine: string | null;
   documentPath: string;

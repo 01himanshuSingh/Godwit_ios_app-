@@ -45,6 +45,8 @@ type ProfileSectionShellProps = {
   contentBottomInset?: number;
   /** Keep taps working while keyboard is open (forms). */
   keyboardShouldPersistTaps?: 'always' | 'never' | 'handled';
+  /** Automatically keep focused form fields above the iOS keyboard. */
+  automaticallyAdjustKeyboardInsets?: boolean;
   /**
    * `requests` — New request service picker.
    * `requestForm` — active service form (Hotel, Flight, …).
@@ -305,6 +307,7 @@ export function ProfileSectionShell({
   onBack,
   contentBottomInset = 0,
   keyboardShouldPersistTaps,
+  automaticallyAdjustKeyboardInsets = false,
   layoutPreset = 'default',
   collapsibleBody,
   stickyHeader,
@@ -449,6 +452,7 @@ export function ProfileSectionShell({
         stickyHeaderIndices={useSticky ? [1] : undefined}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps={keyboardShouldPersistTaps}
+        automaticallyAdjustKeyboardInsets={automaticallyAdjustKeyboardInsets}
         keyboardDismissMode="on-drag"
         onScroll={onScroll}
         scrollEventThrottle={scrollEventThrottle ?? (onScroll ? 16 : undefined)}

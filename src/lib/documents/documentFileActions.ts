@@ -13,7 +13,9 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { router } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import * as WebBrowser from 'expo-web-browser';
-import { Alert, Linking, Platform } from 'react-native';
+import { Linking, Platform } from 'react-native';
+
+import { GodwitAlert as Alert } from '@/ui/feedback/feedbackStore';
 
 import {
   documentFileExtensionFromUrl,

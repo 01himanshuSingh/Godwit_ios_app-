@@ -95,6 +95,11 @@ export function mapTravellerPersonalDetails(
     email,
     telephone,
     mobileCountryCode,
+    address: readString(data.address),
+    alternateMobile:
+      data.extendedFormData && typeof data.extendedFormData === 'object'
+        ? readString((data.extendedFormData as Record<string, unknown>).altMobile)
+        : null,
     summaryLine: summaryBits.length ? summaryBits.join(' · ') : null,
     documentPath,
   };

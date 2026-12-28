@@ -58,7 +58,11 @@ export type {
   CreateClientTravellerErrorKind,
 } from './createClientTravellerTypes';
 
-export { createClientTraveller, createClientTravellerSafe } from './createClientTraveller';
+export {
+  createClientTraveller,
+  createClientTravellerId,
+  createClientTravellerSafe,
+} from './createClientTraveller';
 
 export {
   classifyCreateClientTravellerError,

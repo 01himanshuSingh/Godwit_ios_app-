@@ -2,7 +2,9 @@
  * Villa request form — destination, dates, bedrooms, guests → CRM.
  */
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
+
+import { GodwitAlert as Alert } from '@/ui/feedback/feedbackStore';
 
 import { DateFieldPicker } from '@/features/requests/components/DateFieldPicker';
 import { PlacesAutocompleteField } from '@/features/requests/components/PlacesAutocompleteField';

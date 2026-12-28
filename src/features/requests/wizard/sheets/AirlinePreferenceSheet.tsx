@@ -16,6 +16,7 @@ import {
 
 import { SheetModal } from '@/features/requests/wizard/sheets/SheetModal';
 import { getAirlinesPage, AIRLINES_PAGE_SIZE, type Airline } from '@/lib/firebase/masterData';
+import { GodwitExceptionCard } from '@/ui/feedback/GodwitExceptionCard';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -150,13 +151,17 @@ export function AirlinePreferenceSheet({
         ListEmptyComponent={
           airlinesQuery.isPending ? (
             <ActivityIndicator color={colors.accent} style={styles.loader} />
+          ) : airlinesQuery.isError ? (
+            <GodwitExceptionCard
+              compact
+              title="Unable to Load Airlines"
+              message="Please try again, or continue with no airline preference."
+              isRetrying={airlinesQuery.isFetching}
+              onRetry={() => void airlinesQuery.refetch()}
+            />
           ) : (
             <Text style={styles.empty}>
-              {airlinesQuery.isError
-                ? 'Could not load airlines.'
-                : debounced
-                  ? 'No airlines match that search.'
-                  : 'No airlines in catalog yet.'}
+              {debounced ? 'No airlines match that search.' : 'No airlines in catalog yet.'}
             </Text>
           )
         }

@@ -3,6 +3,7 @@
  * Shows the signed-in client as Principal until delegate APIs exist.
  */
 import { useQuery } from '@tanstack/react-query';
+import { GodwitExceptionCard } from '@/ui/feedback/GodwitExceptionCard';
 import { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -77,7 +78,14 @@ export function AccountAccessScreen() {
     >
       {members.length > 0 ? <AccountAccessMemberCard members={members} /> : null}
 
-      {showEmpty ? (
+      {showEmpty && profileQuery.isError ? (
+        <GodwitExceptionCard
+          title="Unable to Load Account Access"
+          message="We couldn’t load who may use this Godwit account."
+          isRetrying={profileQuery.isFetching}
+          onRetry={() => void profileQuery.refetch()}
+        />
+      ) : showEmpty ? (
         <View style={styles.emptyCard}>
           <Text style={styles.emptyTitle}>No Account Holders Found</Text>
           <Text style={styles.emptyBody}>

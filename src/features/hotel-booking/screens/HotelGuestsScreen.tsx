@@ -648,7 +648,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   timerPillExpired: {
-    backgroundColor: '#8B2635',
+    backgroundColor: '#80513F',
   },
   timerText: {
     fontFamily: fontFamily.manrope.semibold,
@@ -730,7 +730,7 @@ const styles = StyleSheet.create({
   errorText: {
     fontFamily: fontFamily.manrope.medium,
     fontSize: 12,
-    color: '#B42318',
+    color: '#8F4A3C',
   },
   roomGroup: {
     gap: 8,

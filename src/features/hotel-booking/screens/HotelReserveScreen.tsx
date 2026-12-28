@@ -980,7 +980,7 @@ export function HotelReserveScreen() {
 
             {reserveError ? (
               <View style={styles.errorBanner}>
-                <Feather name="alert-circle" size={16} color="#8B2635" />
+                <Feather name="alert-circle" size={16} color="#80513F" />
                 <View style={styles.errorBannerBody}>
                   <Text style={styles.errorBannerText}>{reserveError}</Text>
                   {reserveErrorReason === 'quote_expired' ||
@@ -1295,9 +1295,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,
-    backgroundColor: '#FDECEC',
+    backgroundColor: '#F7F1E8',
     borderWidth: 1,
-    borderColor: '#F5C2C7',
+    borderColor: '#DDD0BA',
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
@@ -1307,7 +1307,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.manrope.medium,
     fontSize: 13,
     lineHeight: 18,
-    color: '#8B2635',
+    color: '#80513F',
   },
   checkoutCard: {
     backgroundColor: '#FFFFFF',

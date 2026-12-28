@@ -83,7 +83,13 @@ export function mapCreateClientTravellerErrorToMessage(error: unknown): string {
     case 'client_missing':
       return 'Account details are missing. Please sign in again.';
     case 'duplicate_mobile':
-      return 'A traveller with this mobile number already exists.';
+      return error instanceof Error && error.message.trim()
+        ? error.message.trim()
+        : 'A traveller with this mobile number already exists.';
+    case 'account_changed':
+      return 'Your active account changed. Please reopen Add Traveller.';
+    case 'already_saved':
+      return 'This traveller was already saved by your previous attempt. The saved details were not changed.';
     case 'crypto':
       return 'Couldn’t secure the mobile number. Please try again.';
     case 'validation':

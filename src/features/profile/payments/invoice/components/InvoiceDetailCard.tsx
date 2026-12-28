@@ -4,7 +4,9 @@
  */
 import Feather from '@expo/vector-icons/Feather';
 import { useMemo, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+
+import { GodwitAlert as Alert } from '@/ui/feedback/feedbackStore';
 
 import { paymentsTypeScaleForWidth } from '@/features/profile/payments/paymentsTypeScale';
 import type { ClientInvoiceDetail } from '@/lib/firebase/payments';

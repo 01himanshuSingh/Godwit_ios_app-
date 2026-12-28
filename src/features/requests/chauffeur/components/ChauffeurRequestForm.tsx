@@ -2,7 +2,9 @@
  * Chauffeur request form — city, service type, pick-up/drop-off, datetimes → CRM.
  */
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
+
+import { GodwitAlert as Alert } from '@/ui/feedback/feedbackStore';
 
 import { DateTimeFieldPicker } from '@/features/requests/components/DateTimeFieldPicker';
 import { OptionSelectField } from '@/features/requests/components/OptionSelectField';

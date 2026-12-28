@@ -29,6 +29,8 @@ function buildFields(details: TravellerPersonalDetails): DetailField[] {
     { key: 'relationship', label: 'RELATIONSHIP', value: details.relationship },
     { key: 'email', label: 'EMAIL', value: details.email },
     { key: 'telephone', label: 'TELEPHONE', value: details.telephone },
+    { key: 'alternateMobile', label: 'ALTERNATE MOBILE', value: details.alternateMobile ?? null },
+    { key: 'address', label: 'ADDRESS', value: details.address ?? null },
   ];
   return rows
     .filter((r): r is DetailField => Boolean(r.value?.trim()))

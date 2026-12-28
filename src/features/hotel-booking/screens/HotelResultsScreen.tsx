@@ -1431,7 +1431,7 @@ const styles = StyleSheet.create({
   editErrorText: {
     fontFamily: fontFamily.manrope.medium,
     fontSize: 12,
-    color: '#8B2635',
+    color: '#80513F',
     marginTop: 4,
     marginBottom: 8,
   },

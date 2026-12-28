@@ -1,7 +1,7 @@
-import Feather from '@expo/vector-icons/Feather';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { GodwitExceptionCard } from '@/ui/feedback/GodwitExceptionCard';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -28,16 +28,44 @@ export function HotelSearchStateCard(props: HotelSearchStateCardProps) {
   const subtitle = !isError
     ? (props.subtitle ?? 'Try other dates or a different\ndestination')
     : null;
-  const buttonLabel = props.buttonLabel ?? (isError ? 'Retry' : 'Change Search');
+  const buttonLabel = props.buttonLabel ?? (isError ? 'Try Again' : 'Change Search');
+
+  if (props.variant === 'error') {
+    const customAction = Boolean(
+      props.buttonLabel && !/^(retry|try again)$/i.test(props.buttonLabel),
+    );
+    const errorTitle = title
+      .replace(/\s*\n\s*/g, ' ')
+      .replace(/^We could not load/i, 'Unable to Load')
+      .replace(/\s+right now$/i, '')
+      .split(' ')
+      .map((word, index) =>
+        index > 0 && /^(to|is|no|longer)$/i.test(word)
+          ? word.toLowerCase()
+          : word.charAt(0).toUpperCase() + word.slice(1),
+      )
+      .join(' ');
+    return (
+      <View style={styles.errorWrap}>
+        <GodwitExceptionCard
+          title={errorTitle}
+          message={
+            customAction
+              ? 'Please go back and review your selection to continue.'
+              : 'Please check your connection and try again.'
+          }
+          isRetrying={props.isRetrying}
+          onRetry={props.onRetry}
+          retryLabel={customAction ? props.buttonLabel : undefined}
+        />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.card}>
       <View style={styles.iconWell}>
-        {isError ? (
-          <Feather name="info" size={22} color={colors.forest} />
-        ) : (
-          <MaterialCommunityIcons name="bed-outline" size={24} color={colors.forest} />
-        )}
+        <MaterialCommunityIcons name="bed-outline" size={24} color={colors.forest} />
       </View>
 
       <Text style={styles.title}>{title}</Text>
@@ -47,16 +75,11 @@ export function HotelSearchStateCard(props: HotelSearchStateCardProps) {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={buttonLabel}
-        disabled={isError && Boolean(props.isRetrying)}
-        onPress={isError ? props.onRetry : props.onChangeSearch}
+        onPress={props.onChangeSearch}
         style={styles.buttonPressable}
       >
-        <View style={[styles.button, isError && props.isRetrying && styles.buttonDisabled]}>
-          {isError && props.isRetrying ? (
-            <ActivityIndicator size="small" color={colors.sand} />
-          ) : (
-            <Text style={styles.buttonText}>{buttonLabel}</Text>
-          )}
+        <View style={styles.button}>
+          <Text style={styles.buttonText}>{buttonLabel}</Text>
         </View>
       </Pressable>
     </View>
@@ -64,6 +87,9 @@ export function HotelSearchStateCard(props: HotelSearchStateCardProps) {
 }
 
 const styles = StyleSheet.create({
+  errorWrap: {
+    marginTop: 8,
+  },
   card: {
     marginTop: 8,
     backgroundColor: colors.card,

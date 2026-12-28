@@ -2,7 +2,9 @@
  * Something else request form — city, when, guests, notes → CRM.
  */
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
+
+import { GodwitAlert as Alert } from '@/ui/feedback/feedbackStore';
 
 import { CityPlacesAutocomplete } from '@/features/requests/components/CityPlacesAutocomplete';
 import { DateFieldPicker } from '@/features/requests/components/DateFieldPicker';

@@ -14,6 +14,7 @@ import type {
   ClientCurrentTripCard,
   CurrentTripServiceIcon,
 } from '@/lib/firebase/sales/currentTrip';
+import { GodwitExceptionCard } from '@/ui/feedback/GodwitExceptionCard';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -252,6 +253,33 @@ export function CurrentTripEmptyCard({
   const { width } = useWindowDimensions();
   const inset = useMemo(() => homeContentInset(width), [width]);
   const isError = variant === 'error';
+
+  if (isError) {
+    return (
+      <View style={[styles.section, { paddingHorizontal: inset }]}>
+        <GodwitExceptionCard
+          compact
+          eyebrow="CURRENT TRIP"
+          title="Couldn’t Load Your Trip"
+          message="Your trip details are temporarily unavailable. Please check again shortly."
+        >
+          {onNewRequest ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="New request"
+              onPress={onNewRequest}
+              style={{ marginTop: 16 }}
+            >
+              <View style={styles.emptyCta}>
+                <Text style={styles.emptyCtaLabel}>New Request</Text>
+                <Feather name="arrow-right" size={14} color={colors.forest} />
+              </View>
+            </Pressable>
+          ) : null}
+        </GodwitExceptionCard>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.section, { paddingHorizontal: inset }]}>

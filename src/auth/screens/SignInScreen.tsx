@@ -295,6 +295,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
     color: '#8B4A3F',
+    backgroundColor: '#F7F1E8',
+    borderWidth: 1,
+    borderColor: '#DDD0BA',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
   button: {
     marginTop: 22,

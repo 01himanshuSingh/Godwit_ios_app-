@@ -16,6 +16,7 @@ import type {
   GetTravellersForClientResult,
 } from '@/lib/firebase/customers/travellerTypes';
 import { mapCustomerDocToTraveller } from '@/lib/firebase/customers/mapCustomerToTraveller';
+import { isTravellerLinkedToClient } from '@/lib/firebase/customers/travellerClientLink';
 import { db } from '@/lib/firebase/firestore';
 import { withFirestoreRetry } from '@/lib/firebase/withFirestoreRetry';
 
@@ -49,7 +50,10 @@ export async function getTravellersForClient(
     const byId = new Map<string, ClientTraveller>();
 
     for (const d of [...byArray.docs, ...byLegacy.docs]) {
-      byId.set(d.id, mapCustomerDocToTraveller(d.id, d.data()));
+      const data = d.data();
+      // Read-only filtering; never change existing CRM records.
+      if (!isTravellerLinkedToClient(data, cid) || data.deleteUserFlag) continue;
+      byId.set(d.id, mapCustomerDocToTraveller(d.id, data));
     }
 
     // Empty array is a valid outcome — client has no linked travellers yet.

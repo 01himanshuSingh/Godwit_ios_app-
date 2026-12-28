@@ -2,7 +2,9 @@
  * Yacht request form — destination, charter dates, duration, type, guests → CRM.
  */
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+
+import { GodwitAlert as Alert } from '@/ui/feedback/feedbackStore';
 
 import { DateFieldPicker } from '@/features/requests/components/DateFieldPicker';
 import { DateTimeFieldPicker } from '@/features/requests/components/DateTimeFieldPicker';
