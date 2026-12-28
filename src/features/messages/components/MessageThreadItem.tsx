@@ -1,4 +1,5 @@
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { memo } from 'react';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { MessageAvatar } from '@/features/messages/components/MessageAvatar';
 import { MessageStructuredCard } from '@/features/messages/components/MessageStructuredCard';
@@ -13,19 +14,85 @@ import { fontFamily } from '@/ui/tokens/typography';
 type MessageThreadItemProps = {
   item: MessageThreadItemData;
   onPressCardAction?: (card: MessageStructuredCardData) => void;
+  onRetryMessage?: (messageId: string) => void;
+  onRemoveMessage?: (messageId: string) => void;
 };
 
-export function MessageThreadItem({ item, onPressCardAction }: MessageThreadItemProps) {
+const deliveryLabels = {
+  sending: 'Sending',
+  sent: 'Sent',
+  failed: 'Failed',
+} as const;
+
+function MessageThreadItemView({
+  item,
+  onPressCardAction,
+  onRetryMessage,
+  onRemoveMessage,
+}: MessageThreadItemProps) {
   const { width } = useWindowDimensions();
   const compact = width < 360;
   const isClient = item.sender === 'client';
 
+  const context = item.linkedContext ? (
+    <View style={styles.context}>
+      <Text style={styles.contextText} numberOfLines={2}>
+        {[item.linkedContext.referenceCode, item.linkedContext.title].filter(Boolean).join(' · ')}
+      </Text>
+    </View>
+  ) : null;
+
+  const attachments =
+    item.attachments?.map((attachment) => (
+      <MessageTextBubble
+        key={attachment.id}
+        text={attachment.name}
+        sender={isClient ? 'client' : 'concierge'}
+      />
+    )) ?? null;
+
   if (isClient) {
+    const status = item.deliveryStatus;
     return (
       <View style={styles.clientGroup}>
         <View style={styles.clientColumn}>
+          {context}
           {item.text ? <MessageTextBubble text={item.text} sender="client" /> : null}
-          <Text style={styles.clientMeta}>{item.timestampLabel}</Text>
+          {attachments}
+          <Text style={[styles.clientMeta, status === 'failed' && styles.failed]}>
+            {[item.timestampLabel, status ? deliveryLabels[status] : null]
+              .filter(Boolean)
+              .join(' · ')}
+          </Text>
+          {status === 'failed' ? (
+            <View style={styles.failedActions}>
+              {item.deliveryError ? (
+                <Text style={styles.failedDetail}>{item.deliveryError}</Text>
+              ) : null}
+              <View style={styles.actionRow}>
+                {onRetryMessage ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry sending message"
+                    onPress={() => onRetryMessage(item.id)}
+                    hitSlop={8}
+                  >
+                    <Text style={styles.action}>Retry</Text>
+                  </Pressable>
+                ) : null}
+                {onRemoveMessage ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Remove unsent message"
+                    onPress={() => onRemoveMessage(item.id)}
+                    hitSlop={8}
+                  >
+                    <Text style={styles.action}>Remove</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
         </View>
       </View>
     );
@@ -38,16 +105,18 @@ export function MessageThreadItem({ item, onPressCardAction }: MessageThreadItem
       </View>
 
       <View style={styles.bodyCol}>
+        {context}
         {item.text ? <MessageTextBubble text={item.text} sender="concierge" /> : null}
         {item.card ? (
           <MessageStructuredCard card={item.card} onPressAction={onPressCardAction} />
         ) : null}
+        {attachments}
 
         {item.caption || item.timestampLabel ? (
           <View style={styles.metaBlock}>
             {item.caption ? <Text style={styles.caption}>{item.caption}</Text> : null}
             <Text style={styles.senderMeta}>
-              {item.senderName} · {item.timestampLabel}
+              {[item.senderName, item.senderTitle, item.timestampLabel].filter(Boolean).join(' · ')}
             </Text>
           </View>
         ) : null}
@@ -56,7 +125,46 @@ export function MessageThreadItem({ item, onPressCardAction }: MessageThreadItem
   );
 }
 
+export const MessageThreadItem = memo(MessageThreadItemView);
+
 const styles = StyleSheet.create({
+  context: {
+    borderRadius: 10,
+    backgroundColor: colors.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  contextText: {
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 11,
+    color: colors.fieldLabel,
+  },
+  failed: {
+    color: '#8A4B32',
+  },
+  failedActions: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  failedDetail: {
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 11,
+    lineHeight: 15,
+    color: '#8A4B32',
+    textAlign: 'right',
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: 16,
+    paddingVertical: 2,
+  },
+  action: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 12,
+    color: colors.forest,
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'flex-start',

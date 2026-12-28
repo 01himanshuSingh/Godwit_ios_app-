@@ -38,16 +38,18 @@ export function MessageStructuredCard({ card, onPressAction }: MessageStructured
         ))}
       </View>
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${card.actionLabel} for ${card.title}`}
-        onPress={() => onPressAction?.(card)}
-        hitSlop={6}
-        style={({ pressed }) => [styles.actionRow, pressed && styles.actionRowPressed]}
-      >
-        <Text style={styles.actionLabel}>{card.actionLabel}</Text>
-        <Feather name="chevron-right" size={14} color={colors.forest} />
-      </Pressable>
+      {card.actionLabel ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${card.actionLabel} for ${card.title}`}
+          onPress={() => onPressAction?.(card)}
+          hitSlop={6}
+          style={({ pressed }) => [styles.actionRow, pressed && styles.actionRowPressed]}
+        >
+          <Text style={styles.actionLabel}>{card.actionLabel}</Text>
+          <Feather name="chevron-right" size={14} color={colors.forest} />
+        </Pressable>
+      ) : null}
     </View>
   );
 }

@@ -22,6 +22,7 @@ import {
   registerClientAccount,
 } from '@/auth/services/signup/clientSignupApi';
 import { signInWithClientEmail } from '@/auth/services/testing/signInWithClientEmail';
+import { prepareChatSignOut } from '@/features/messages/chatLifecycle';
 import {
   getFirebaseAuth,
   signOutFirebaseUser,
@@ -336,6 +337,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, []);
 
   const signOut = useCallback(async () => {
+    const proceed = await prepareChatSignOut();
+    if (!proceed) return;
     try {
       await signOutFirebaseUser();
     } catch {

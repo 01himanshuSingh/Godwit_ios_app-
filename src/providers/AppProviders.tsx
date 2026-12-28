@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AuthProvider } from '@/auth/providers/AuthProvider';
+import { ChatProvider } from '@/features/messages/providers/ChatProvider';
 import { getFirebaseApp } from '@/lib/firebase/app';
 import { queryClient } from '@/lib/query/queryClient';
 
@@ -17,7 +18,9 @@ export function AppProviders({ children }: AppProvidersProps) {
   return (
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider>
+          <ChatProvider>{children}</ChatProvider>
+        </AuthProvider>
       </QueryClientProvider>
     </SafeAreaProvider>
   );

@@ -4,6 +4,7 @@ import {
   Keyboard,
   Pressable,
   StyleSheet,
+  Text,
   TextInput,
   useWindowDimensions,
   View,
@@ -19,6 +20,10 @@ type MessageComposerBarProps = {
   onPressAttach?: () => void;
   onPressSend?: () => void;
   keyboardOpen?: boolean;
+  disabled?: boolean;
+  disabledMessage?: string;
+  sending?: boolean;
+  maxLength?: number;
 };
 
 /**
@@ -31,6 +36,10 @@ export function MessageComposerBar({
   onPressAttach,
   onPressSend,
   keyboardOpen = false,
+  disabled = false,
+  disabledMessage,
+  sending = false,
+  maxLength = 8000,
 }: MessageComposerBarProps) {
   const { width } = useWindowDimensions();
   const tabBarBottomInset = useHomeTabBarBottomInset(6);
@@ -38,6 +47,27 @@ export function MessageComposerBar({
 
   const compact = width < 360;
   const pagePad = compact ? 12 : width >= 768 ? 32 : 16;
+  const canSend =
+    !disabled && !sending && value.trim().length > 0 && value.trim().length <= maxLength;
+
+  if (disabled && disabledMessage) {
+    return (
+      <View
+        style={[
+          styles.wrapper,
+          {
+            paddingHorizontal: pagePad,
+            paddingBottom: keyboardOpen ? 10 : tabBarBottomInset,
+          },
+        ]}
+      >
+        <View style={styles.closed} accessibilityLiveRegion="polite">
+          <Feather name="lock" size={15} color={colors.muted} />
+          <Text style={styles.closedText}>{disabledMessage}</Text>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View
@@ -50,18 +80,21 @@ export function MessageComposerBar({
       ]}
     >
       <View style={styles.inner}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Attach file"
-          onPress={() => {
-            Keyboard.dismiss();
-            onPressAttach?.();
-          }}
-          hitSlop={8}
-          style={({ pressed }) => [styles.attachBtn, pressed && styles.pressed]}
-        >
-          <Feather name="paperclip" size={compact ? 18 : 20} color={colors.muted} />
-        </Pressable>
+        {onPressAttach ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Attach file"
+            disabled={disabled}
+            onPress={() => {
+              Keyboard.dismiss();
+              onPressAttach();
+            }}
+            hitSlop={8}
+            style={({ pressed }) => [styles.attachBtn, pressed && styles.pressed]}
+          >
+            <Feather name="paperclip" size={compact ? 18 : 20} color={colors.muted} />
+          </Pressable>
+        ) : null}
 
         <View style={[styles.inputPill, focused && styles.inputPillFocused]}>
           <TextInput
@@ -73,20 +106,31 @@ export function MessageComposerBar({
             placeholderTextColor="#8B8D86"
             selectionColor={colors.forest}
             cursorColor={colors.forest}
-            returnKeyType="send"
-            onSubmitEditing={() => onPressSend?.()}
+            multiline
+            maxLength={maxLength}
+            editable={!disabled}
             style={styles.input}
             accessibilityLabel="Message Godwit"
           />
+          {value.length >= maxLength - 500 ? (
+            <Text style={styles.counter}>
+              {value.length} / {maxLength}
+            </Text>
+          ) : null}
         </View>
 
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Send message"
-          onPress={() => onPressSend?.()}
+          accessibilityState={{ disabled: !canSend, busy: sending }}
+          disabled={!canSend}
+          onPress={() => {
+            if (canSend) onPressSend?.();
+          }}
           style={({ pressed }) => [
             styles.sendBtn,
             compact && styles.sendBtnCompact,
+            !canSend && styles.sendDisabled,
             pressed && styles.sendBtnPressed,
           ]}
         >
@@ -122,7 +166,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     minHeight: 46,
-    borderRadius: 999,
+    borderRadius: 23,
     backgroundColor: '#F7F6F4',
     borderWidth: 1,
     borderColor: '#CCC7BD',
@@ -142,6 +186,41 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     includeFontPadding: false,
     textAlignVertical: 'center',
+    maxHeight: 120,
+  },
+  counter: {
+    alignSelf: 'flex-end',
+    paddingBottom: 6,
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 10,
+    color: colors.muted,
+  },
+  sendDisabled: {
+    opacity: 0.4,
+  },
+  closed: {
+    width: '100%',
+    maxWidth: 600,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: 46,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 16,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  closedText: {
+    flexShrink: 1,
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.muted,
+    textAlign: 'center',
   },
   sendBtn: {
     width: 44,

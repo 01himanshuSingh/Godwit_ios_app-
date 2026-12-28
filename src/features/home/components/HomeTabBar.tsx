@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useHomeTabBarVisibility } from '@/features/home/tabBar/HomeTabBarVisibility';
 import type { MainTabKey } from '@/features/home/tabBar/mainTabSelection';
+import { useChat } from '@/features/messages/providers/ChatProvider';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -95,23 +96,34 @@ function SideTab({
 }) {
   const isActive = tab.key === activeTab;
   const tint = isActive ? colors.forest : colors.muted;
+  const { unread } = useChat();
+  const badgeCount = tab.key === 'messages' ? unread : 0;
 
   return (
     <Pressable
       accessibilityRole="tab"
       accessibilityState={{ selected: isActive }}
-      accessibilityLabel={tab.label}
+      accessibilityLabel={
+        badgeCount > 0 ? `${tab.label}, ${badgeCount} unread messages` : tab.label
+      }
       onPress={() => onTabPress?.(tab.key)}
       style={({ pressed }) => [styles.tabPressable, pressed && styles.tabPressed]}
     >
       <View style={[styles.tab, compact && styles.tabCompact, isActive && styles.tabActive]}>
-        <TabIcon
-          tabKey={tab.key}
-          icon={tab.icon}
-          tint={tint}
-          active={isActive}
-          size={compact ? 19 : 21}
-        />
+        <View style={styles.iconWrap}>
+          <TabIcon
+            tabKey={tab.key}
+            icon={tab.icon}
+            tint={tint}
+            active={isActive}
+            size={compact ? 19 : 21}
+          />
+          {badgeCount > 0 ? (
+            <View style={styles.badge} pointerEvents="none">
+              <Text style={styles.badgeText}>{badgeCount > 99 ? '99+' : badgeCount}</Text>
+            </View>
+          ) : null}
+        </View>
         <Text
           style={[
             styles.tabLabel,
@@ -292,6 +304,30 @@ const styles = StyleSheet.create({
   tabCompact: {
     height: 42,
     paddingHorizontal: 4,
+  },
+  iconWrap: {
+    position: 'relative',
+  },
+  badge: {
+    position: 'absolute',
+    top: -5,
+    left: 13,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 4,
+    borderRadius: 8,
+    backgroundColor: colors.forest,
+    borderWidth: 1,
+    borderColor: colors.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 9,
+    lineHeight: 11,
+    color: colors.primaryForeground,
+    includeFontPadding: false,
   },
   tabActive: {
     backgroundColor: 'rgba(27, 41, 21, 0.08)',

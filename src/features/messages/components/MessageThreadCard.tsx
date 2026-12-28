@@ -1,45 +1,203 @@
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
+import { useCallback, useMemo, type Ref } from 'react';
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 
 import { MessageThreadItem } from '@/features/messages/components/MessageThreadItem';
 import type {
   MessageStructuredCardData,
   MessageThreadItemData,
 } from '@/features/messages/schemas/messageTypes';
+import { colors } from '@/ui/tokens/colors';
+import { fontFamily } from '@/ui/tokens/typography';
+
+type ThreadRow =
+  | { kind: 'date'; id: string; label: string }
+  | { kind: 'message'; id: string; message: MessageThreadItemData };
 
 type MessageThreadCardProps = {
+  /** Chronological order, oldest first. */
   messages: readonly MessageThreadItemData[];
   onPressCardAction?: (card: MessageStructuredCardData) => void;
+  onRetryMessage?: (messageId: string) => void;
+  onRemoveMessage?: (messageId: string) => void;
+  onLoadOlder?: () => void;
+  hasMore?: boolean;
+  loadingOlder?: boolean;
+  olderError?: string | null;
+  onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  scrollEventThrottle?: number;
+  listRef?: Ref<FlashListRef<ThreadRow>>;
 };
 
-/**
- * Rounded warm-stone thread canvas housing the concierge conversation items.
- */
-export function MessageThreadCard({ messages, onPressCardAction }: MessageThreadCardProps) {
+const maintainVisibleContentPosition = {
+  startRenderingFromBottom: true,
+  autoscrollToBottomThreshold: 0.2,
+  animateAutoScrollToBottom: true,
+};
+
+export type MessageThreadListRef = FlashListRef<ThreadRow>;
+
+/** Virtualized warm-stone conversation canvas with date separators. */
+export function MessageThreadCard({
+  messages,
+  onPressCardAction,
+  onRetryMessage,
+  onRemoveMessage,
+  onLoadOlder,
+  hasMore = false,
+  loadingOlder = false,
+  olderError = null,
+  onScroll,
+  scrollEventThrottle = 16,
+  listRef,
+}: MessageThreadCardProps) {
   const { width } = useWindowDimensions();
   const compact = width < 360;
 
+  const rows = useMemo(() => {
+    const result: ThreadRow[] = [];
+    let previousDate: string | undefined;
+    for (const message of messages) {
+      const date =
+        message.createdAtMs != null ? new Date(message.createdAtMs).toDateString() : undefined;
+      if (date && date !== previousDate) {
+        result.push({ kind: 'date', id: `date-${date}`, label: message.dateLabel || date });
+        previousDate = date;
+      }
+      result.push({ kind: 'message', id: `message-${message.id}`, message });
+    }
+    return result;
+  }, [messages]);
+
+  const renderItem = useCallback(
+    ({ item }: { item: ThreadRow }) => {
+      if (item.kind === 'date') {
+        return (
+          <View style={styles.dateRow}>
+            <View style={styles.datePill}>
+              <Text style={styles.dateText}>{item.label}</Text>
+            </View>
+          </View>
+        );
+      }
+      return (
+        <View style={styles.messageRow}>
+          <MessageThreadItem
+            item={item.message}
+            onPressCardAction={onPressCardAction}
+            onRetryMessage={onRetryMessage}
+            onRemoveMessage={onRemoveMessage}
+          />
+        </View>
+      );
+    },
+    [onPressCardAction, onRemoveMessage, onRetryMessage],
+  );
+
+  const header = hasMore ? (
+    <View style={styles.older}>
+      {loadingOlder ? (
+        <ActivityIndicator size="small" color={colors.forest} />
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Load older messages"
+          onPress={onLoadOlder}
+          hitSlop={8}
+          style={styles.olderButton}
+        >
+          <Text style={styles.olderText}>
+            {olderError ? 'Couldn’t Load Older Messages. Try Again' : 'Load Older Messages'}
+          </Text>
+        </Pressable>
+      )}
+    </View>
+  ) : null;
+
   return (
     <View style={[styles.canvas, compact && styles.canvasCompact]}>
-      {messages.map((item) => (
-        <MessageThreadItem key={item.id} item={item} onPressCardAction={onPressCardAction} />
-      ))}
+      <FlashList
+        ref={listRef}
+        data={rows}
+        renderItem={renderItem}
+        keyExtractor={(item) => item.id}
+        getItemType={(item) => (item.kind === 'date' ? 'date' : item.message.sender)}
+        ListHeaderComponent={header}
+        contentContainerStyle={[styles.content, compact && styles.contentCompact]}
+        maintainVisibleContentPosition={maintainVisibleContentPosition}
+        onStartReached={() => {
+          if (hasMore && !loadingOlder && !olderError) onLoadOlder?.();
+        }}
+        onStartReachedThreshold={0.2}
+        onScroll={onScroll}
+        scrollEventThrottle={scrollEventThrottle}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        showsVerticalScrollIndicator={false}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   canvas: {
+    flex: 1,
     width: '100%',
+    maxWidth: 600,
+    alignSelf: 'center',
     borderRadius: 20,
     backgroundColor: '#E3E0D9',
-    paddingHorizontal: 14,
-    paddingVertical: 18,
-    gap: 20,
+    overflow: 'hidden',
   },
   canvasCompact: {
     borderRadius: 16,
+  },
+  content: {
+    paddingHorizontal: 14,
+    paddingVertical: 18,
+  },
+  contentCompact: {
     paddingHorizontal: 11,
-    paddingVertical: 14,
-    gap: 16,
+  },
+  messageRow: {
+    paddingBottom: 18,
+  },
+  dateRow: {
+    alignItems: 'center',
+    paddingBottom: 16,
+  },
+  datePill: {
+    borderRadius: 999,
+    backgroundColor: colors.card,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  dateText: {
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 11,
+    color: colors.muted,
+  },
+  older: {
+    alignItems: 'center',
+    paddingBottom: 16,
+  },
+  olderButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  olderText: {
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 12,
+    color: colors.forest,
   },
 });

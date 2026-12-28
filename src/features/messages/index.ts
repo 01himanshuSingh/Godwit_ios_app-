@@ -6,7 +6,8 @@ export { MessageStructuredCard } from './components/MessageStructuredCard';
 export { MessageThreadItem } from './components/MessageThreadItem';
 export { MessageThreadCard } from './components/MessageThreadCard';
 export { MessageComposerBar } from './components/MessageComposerBar';
-export { STATIC_CONCIERGE_MESSAGES } from './data/staticMessages';
+export { ChatProvider, useChat } from './providers/ChatProvider';
+export { useChatMessages } from './hooks/useChatMessages';
 export type {
   MessageCardKind,
   MessageCardRow,
