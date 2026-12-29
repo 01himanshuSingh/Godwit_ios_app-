@@ -72,17 +72,21 @@ function isQueuedMessage(value: unknown): value is QueuedChatMessage {
 }
 
 async function readKey(key: string): Promise<QueuedChatMessage[]> {
+  let raw: string | null;
   try {
-    const raw = await AsyncStorage.getItem(key);
-    if (raw === null) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed) || !parsed.every(isQueuedMessage)) {
-      throw new Error('Invalid outbox data');
-    }
-    return parsed;
+    raw = await AsyncStorage.getItem(key);
   } catch {
-    // Do not overwrite unreadable data and silently lose unsent messages.
+    // A failed read must not overwrite messages that are still stored.
     throw new ChatError('outbox-storage', 'Couldn’t read your unsent messages on this device.');
+  }
+  if (raw === null) return [];
+
+  // Keep every valid entry. Damaged data must not block sending permanently.
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(isQueuedMessage) : [];
+  } catch {
+    return [];
   }
 }
 

@@ -169,6 +169,9 @@ export type ChatErrorCode =
   | 'archived'
   | 'outbox-storage';
 
+/** User-facing error category, matched to the shared exception card styles. */
+export type ChatErrorKind = 'offline' | 'auth' | 'permission' | 'unavailable';
+
 export class ChatError extends Error {
   readonly code: ChatErrorCode;
 

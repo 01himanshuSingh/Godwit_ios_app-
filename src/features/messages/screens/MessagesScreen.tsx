@@ -247,12 +247,19 @@ function MessagesContent() {
     [removeMessage],
   );
 
-  const handleCardAction = useCallback((card: MessageStructuredCardData) => {
-    if (!card.actionUrl || !/^https:\/\//i.test(card.actionUrl)) return;
-    void Linking.openURL(card.actionUrl).catch(() => {
-      showToast({ title: 'Couldn’t open document', message: 'Please try again.' });
+  const handleOpenUrl = useCallback((url: string) => {
+    if (!/^https:\/\//i.test(url)) return;
+    void Linking.openURL(url).catch(() => {
+      showToast({ title: 'Couldn’t open document', message: 'Please try again.', tone: 'error' });
     });
   }, []);
+
+  const handleCardAction = useCallback(
+    (card: MessageStructuredCardData) => {
+      if (card.actionUrl) handleOpenUrl(card.actionUrl);
+    },
+    [handleOpenUrl],
+  );
 
   const handleLoadOlder = useCallback(() => {
     void loadMore();
@@ -287,8 +294,9 @@ function MessagesContent() {
         <GodwitExceptionCard
           title="Messages Unavailable"
           message={chat.error || 'Please sign in to message your Godwit travel team.'}
-          kind={chat.error ? undefined : 'auth'}
-          onRetry={reconnect}
+          kind={chat.errorKind ?? 'auth'}
+          // Retrying cannot help when there is no verified chat account to connect.
+          onRetry={chat.identity ? reconnect : undefined}
         />
       </ScrollView>
     );
@@ -298,7 +306,20 @@ function MessagesContent() {
         <GodwitExceptionCard
           title="Couldn’t Load Messages"
           message={chat.error || thread.error || 'Please try again.'}
+          kind={(chat.error ? chat.errorKind : thread.errorKind) ?? undefined}
           onRetry={chat.error ? reconnect : thread.retry}
+        />
+      </ScrollView>
+    );
+  } else if (timeline.length === 0 && !thread.confirmed) {
+    // The server has not confirmed an empty conversation, so do not show the welcome state.
+    body = (
+      <ScrollView contentContainerStyle={styles.centerScroll}>
+        <GodwitExceptionCard
+          title="Waiting for Connection"
+          message="Your conversation will appear here as soon as you’re back online."
+          kind="offline"
+          onRetry={thread.retry}
         />
       </ScrollView>
     );
@@ -321,6 +342,7 @@ function MessagesContent() {
             compact
             title="Couldn’t Refresh Messages"
             message={chat.error || thread.error || 'Please try again.'}
+            kind={(chat.error ? chat.errorKind : thread.errorKind) ?? undefined}
             onRetry={chat.error ? reconnect : thread.retry}
           />
         ) : null}
@@ -328,6 +350,7 @@ function MessagesContent() {
           listRef={listRef}
           messages={timeline}
           onPressCardAction={handleCardAction}
+          onOpenUrl={handleOpenUrl}
           onRetryMessage={handleRetry}
           onRemoveMessage={handleRemove}
           onLoadOlder={handleLoadOlder}

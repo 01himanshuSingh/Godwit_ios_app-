@@ -28,6 +28,7 @@ type MessageThreadCardProps = {
   /** Chronological order, oldest first. */
   messages: readonly MessageThreadItemData[];
   onPressCardAction?: (card: MessageStructuredCardData) => void;
+  onOpenUrl?: (url: string) => void;
   onRetryMessage?: (messageId: string) => void;
   onRemoveMessage?: (messageId: string) => void;
   onLoadOlder?: () => void;
@@ -51,6 +52,7 @@ export type MessageThreadListRef = FlashListRef<ThreadRow>;
 export function MessageThreadCard({
   messages,
   onPressCardAction,
+  onOpenUrl,
   onRetryMessage,
   onRemoveMessage,
   onLoadOlder,
@@ -67,11 +69,19 @@ export function MessageThreadCard({
   const rows = useMemo(() => {
     const result: ThreadRow[] = [];
     let previousDate: string | undefined;
+    // An unsent message from an earlier day sits last, so a date can appear twice.
+    const dateCounts = new Map<string, number>();
     for (const message of messages) {
       const date =
         message.createdAtMs != null ? new Date(message.createdAtMs).toDateString() : undefined;
       if (date && date !== previousDate) {
-        result.push({ kind: 'date', id: `date-${date}`, label: message.dateLabel || date });
+        const count = dateCounts.get(date) ?? 0;
+        dateCounts.set(date, count + 1);
+        result.push({
+          kind: 'date',
+          id: count ? `date-${date}-${count}` : `date-${date}`,
+          label: message.dateLabel || date,
+        });
         previousDate = date;
       }
       result.push({ kind: 'message', id: `message-${message.id}`, message });
@@ -95,13 +105,14 @@ export function MessageThreadCard({
           <MessageThreadItem
             item={item.message}
             onPressCardAction={onPressCardAction}
+            onOpenUrl={onOpenUrl}
             onRetryMessage={onRetryMessage}
             onRemoveMessage={onRemoveMessage}
           />
         </View>
       );
     },
-    [onPressCardAction, onRemoveMessage, onRetryMessage],
+    [onOpenUrl, onPressCardAction, onRemoveMessage, onRetryMessage],
   );
 
   const header = hasMore ? (

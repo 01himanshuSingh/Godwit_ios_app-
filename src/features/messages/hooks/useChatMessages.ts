@@ -3,12 +3,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildChatTimeline, mergeChatMessages } from '@/features/messages/data/mapChatMessage';
 import { useChat } from '@/features/messages/providers/ChatProvider';
 import {
+  getChatErrorKind,
   getChatErrorMessage,
   listenLatestMessages,
   loadOlderMessages,
+  logChatError,
 } from '@/lib/firebase/chat/chatRepository';
 import { getChatInitials } from '@/lib/firebase/chat/chatSession';
-import type { ChatMessage, ChatMessageCursor, ChatSession } from '@/lib/firebase/chat/chatTypes';
+import type {
+  ChatErrorKind,
+  ChatMessage,
+  ChatMessageCursor,
+  ChatMessagePage,
+  ChatSession,
+} from '@/lib/firebase/chat/chatTypes';
 
 type HistoryState = {
   session: ChatSession | null;
@@ -18,8 +26,27 @@ type HistoryState = {
   loading: boolean;
   loadingOlder: boolean;
   error: string | null;
+  errorKind: ChatErrorKind | null;
   olderError: string | null;
+  /** False until the server confirms the history; an empty offline cache proves nothing. */
+  confirmed: boolean;
 };
+
+/**
+ * Apply a live page. Messages inside the live window that the server no longer returns
+ * (for example, changed to internal) are dropped; older loaded history is kept.
+ */
+function applyLivePage(previous: readonly ChatMessage[], page: ChatMessagePage): ChatMessage[] {
+  if (page.fromCache) return mergeChatMessages(previous, page.messages);
+  if (!page.hasMore) return mergeChatMessages([], page.messages);
+
+  const oldestMs = page.messages[page.messages.length - 1]?.createdAtMs;
+  if (oldestMs == null) return mergeChatMessages(previous, page.messages);
+  const older = previous.filter(
+    (message) => message.createdAtMs !== null && message.createdAtMs <= oldestMs,
+  );
+  return mergeChatMessages(older, page.messages);
+}
 
 function initialState(session: ChatSession | null): HistoryState {
   return {
@@ -30,13 +57,15 @@ function initialState(session: ChatSession | null): HistoryState {
     loading: Boolean(session),
     loadingOlder: false,
     error: null,
+    errorKind: null,
     olderError: null,
+    confirmed: false,
   };
 }
 
 /** Live newest messages plus cursor-based history for the active Messages screen. */
 export function useChatMessages(session: ChatSession | null, active: boolean) {
-  const { outbox, recent } = useChat();
+  const { outbox, recent, offline } = useChat();
   const [state, setState] = useState<HistoryState>(() => initialState(session));
   const [revision, setRevision] = useState(0);
   const stateRef = useRef<HistoryState>(initialState(session));
@@ -65,6 +94,17 @@ export function useChatMessages(session: ChatSession | null, active: boolean) {
           if (!isCurrent()) return;
           listeningRef.current = true;
           const prev = stateRef.current;
+
+          // Chat uses an in-memory cache, so an offline listener starts empty. Keep what is
+          // already on screen and wait for the server instead of showing an empty conversation.
+          if (page.fromCache && page.messages.length === 0) {
+            commit({
+              ...(prev.session === session ? prev : initialState(session)),
+              loading: false,
+            });
+            return;
+          }
+
           const previousIds = new Set(prev.messages.map((message) => message.messageId));
           const overlaps = page.messages.some((message) => previousIds.has(message.messageId));
 
@@ -78,29 +118,35 @@ export function useChatMessages(session: ChatSession | null, active: boolean) {
               loading: false,
               loadingOlder: false,
               error: null,
+              errorKind: null,
               olderError: null,
+              confirmed: !page.fromCache,
             });
             return;
           }
 
           commit({
             ...prev,
-            messages: mergeChatMessages(prev.messages, page.messages),
+            messages: applyLivePage(prev.messages, page),
             cursor: prev.cursor ?? page.nextCursor,
             hasMore: prev.cursor ? prev.hasMore : page.hasMore,
             loading: false,
             error: null,
+            errorKind: null,
+            confirmed: prev.confirmed || !page.fromCache,
           });
         },
         (error) => {
           if (!isCurrent()) return;
           listeningRef.current = false;
+          logChatError('messages', error);
           const prev = stateRef.current;
           commit({
             ...(prev.session === session ? prev : initialState(session)),
             loading: false,
             loadingOlder: false,
             error: getChatErrorMessage(error),
+            errorKind: getChatErrorKind(error),
           });
         },
       );
@@ -111,6 +157,7 @@ export function useChatMessages(session: ChatSession | null, active: boolean) {
           ...initialState(session),
           loading: false,
           error: getChatErrorMessage(error),
+          errorKind: getChatErrorKind(error),
         });
       });
     }
@@ -160,6 +207,7 @@ export function useChatMessages(session: ChatSession | null, active: boolean) {
       });
     } catch (error) {
       if (generationRef.current !== generation) return;
+      logChatError('older-messages', error);
       commit({
         ...stateRef.current,
         loadingOlder: false,
@@ -194,10 +242,20 @@ export function useChatMessages(session: ChatSession | null, active: boolean) {
       getChatInitials(session.clientName),
     );
     const sentIds = new Set(relevantSent.map((message) => message.messageId));
-    return items.map((item) =>
-      sentIds.has(item.id) ? { ...item, deliveryStatus: 'sent' as const } : item,
+    // The queue sends in order, so items behind a failed message are waiting, not sending.
+    const waitingIds = new Set(
+      outbox
+        .filter((message, index) => message.state === 'sending' && (offline || index > 0))
+        .map((message) => message.messageId),
     );
-  }, [messages, outbox, recent, session]);
+    return items.map((item) => {
+      if (sentIds.has(item.id)) return { ...item, deliveryStatus: 'sent' as const };
+      if (waitingIds.has(item.id) && item.deliveryStatus === 'sending' && !savedIds.has(item.id)) {
+        return { ...item, deliveryStatus: 'waiting' as const };
+      }
+      return item;
+    });
+  }, [messages, offline, outbox, recent, session]);
 
   return {
     messages,
@@ -206,6 +264,8 @@ export function useChatMessages(session: ChatSession | null, active: boolean) {
     loadingOlder: current?.loadingOlder ?? false,
     hasMore: current?.hasMore ?? false,
     error: current?.error ?? null,
+    errorKind: current?.errorKind ?? null,
+    confirmed: current?.confirmed ?? false,
     olderError: current?.olderError ?? null,
     loadMore,
     retry,

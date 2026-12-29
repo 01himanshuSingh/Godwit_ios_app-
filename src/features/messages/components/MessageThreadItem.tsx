@@ -1,3 +1,4 @@
+import Feather from '@expo/vector-icons/Feather';
 import { memo } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
@@ -14,11 +15,13 @@ import { fontFamily } from '@/ui/tokens/typography';
 type MessageThreadItemProps = {
   item: MessageThreadItemData;
   onPressCardAction?: (card: MessageStructuredCardData) => void;
+  onOpenUrl?: (url: string) => void;
   onRetryMessage?: (messageId: string) => void;
   onRemoveMessage?: (messageId: string) => void;
 };
 
 const deliveryLabels = {
+  waiting: 'Waiting to Send',
   sending: 'Sending',
   sent: 'Sent',
   failed: 'Failed',
@@ -27,6 +30,7 @@ const deliveryLabels = {
 function MessageThreadItemView({
   item,
   onPressCardAction,
+  onOpenUrl,
   onRetryMessage,
   onRemoveMessage,
 }: MessageThreadItemProps) {
@@ -43,12 +47,25 @@ function MessageThreadItemView({
   ) : null;
 
   const attachments =
-    item.attachments?.map((attachment) => (
-      <MessageTextBubble
-        key={attachment.id}
-        text={attachment.name}
-        sender={isClient ? 'client' : 'concierge'}
-      />
+    item.attachments?.map((attachment, index) => (
+      <Pressable
+        key={`${attachment.id}-${index}`}
+        accessibilityRole="link"
+        accessibilityLabel={`Open attachment ${attachment.name}`}
+        disabled={!onOpenUrl}
+        onPress={() => onOpenUrl?.(attachment.url)}
+        style={({ pressed }) => [styles.attachment, pressed && styles.pressed]}
+      >
+        <Feather
+          name={attachment.mimeType.startsWith('image/') ? 'image' : 'file-text'}
+          size={18}
+          color={colors.forest}
+        />
+        <Text style={styles.attachmentName} numberOfLines={2}>
+          {attachment.name}
+        </Text>
+        <Feather name="external-link" size={14} color={colors.muted} />
+      </Pressable>
     )) ?? null;
 
   if (isClient) {
@@ -140,6 +157,29 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.manrope.medium,
     fontSize: 11,
     color: colors.fieldLabel,
+  },
+  attachment: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    maxWidth: '100%',
+    minHeight: 46,
+    borderRadius: 14,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  attachmentName: {
+    flexShrink: 1,
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.forest,
+  },
+  pressed: {
+    opacity: 0.7,
   },
   failed: {
     color: '#8A4B32',

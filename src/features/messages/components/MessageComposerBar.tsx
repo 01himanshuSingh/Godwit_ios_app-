@@ -27,7 +27,7 @@ type MessageComposerBarProps = {
 };
 
 /**
- * Static concierge message composer bar (attachment + pill input + forest send button).
+ * Message composer bar (optional attachment + pill input + forest send button).
  * Clears the floating HomeTabBar when keyboard is closed, and docks flush above the keyboard when open.
  */
 export function MessageComposerBar({

@@ -1,10 +1,10 @@
 /**
- * Static & future live message thread types for Godwit concierge messaging.
+ * Display types for the live Godwit message thread.
  */
 import type { ChatAttachment, ChatLinkedContext } from '@/lib/firebase/chat/chatTypes';
 
 export type MessageCardKind = 'quote' | 'invoice' | 'trip';
-export type MessageDeliveryStatus = 'sending' | 'sent' | 'failed';
+export type MessageDeliveryStatus = 'waiting' | 'sending' | 'sent' | 'failed';
 
 export type MessageCardRow = {
   label: string;

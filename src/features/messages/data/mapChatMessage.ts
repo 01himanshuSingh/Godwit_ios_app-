@@ -129,6 +129,8 @@ export function mapChatMessage(message: ChatMessage): MessageThreadItemData | nu
         text = 'Godwit shared a quote.';
         break;
       case 'text':
+        // An empty text document has nothing to show unless it links to a request or invoice.
+        if (!message.linkedContext) return null;
         break;
       default:
         text = 'This message type is not supported yet.';

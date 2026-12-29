@@ -1,968 +1,460 @@
-# Godwit Client App — Production Chat Module and Workflow
+# Godwit Mobile Chat Architecture
 
-| Item             | Details                                                                  |
-| ---------------- | ------------------------------------------------------------------------ |
-| Platform         | React Native, Expo, Firebase                                             |
-| Version          | 2.0                                                                      |
-| Date             | 28 December 2026                                                         |
-| Status           | Proposed specification; not implemented or tested on staging             |
-| Scope            | Two-way chat between a logged-in client and their Godwit team in the CRM |
-| Related document | `docs/CLIENT_CHAT_SYSTEM_DESIGN.md`                                      |
+| Item       | Details                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------- |
+| Platform   | React Native (Expo) client app, Firebase JS SDK                                             |
+| Version    | 3.0                                                                                         |
+| Date       | 29 December 2026                                                                            |
+| Supersedes | Production Chat Module and Workflow v2.0 (28 December 2026)                                 |
+| Basis      | Godwit Mobile Chat Architecture v3.0, corrected against staging data and deployed functions |
+| Status     | Live text chat is built. Remaining app changes are listed in section 10.                    |
+| Staging    | `debug-godwit-3bd83`                                                                        |
+| Production | `godwittravel-ec131`                                                                        |
 
-This document is the implementation specification for the Messages screen. Where it differs from the earlier design document, this document takes precedence.
+This document describes how the Messages screen works with the chat data that the CRM and Cloud Functions already use. **The app adds no Firestore collections or fields, and no stored data has to be migrated.** Migration happens only in app code.
+
+Each client has one conversation with their Godwit team. The app and the CRM share the same Firestore documents. The app never calls a chat Cloud Function directly.
 
 ## Contents
 
-1. [Overview and Principles](#1-overview-and-principles)
-2. [Architecture](#2-architecture)
-3. [Firebase Data Model](#3-firebase-data-model)
-4. [Messages Screen Design](#4-messages-screen-design)
-5. [Operations and Triggers](#5-operations-and-triggers)
-6. [End-to-End Workflows](#6-end-to-end-workflows)
-7. [Mobile Implementation Reference](#7-mobile-implementation-reference)
-8. [Backend and Cloud Functions](#8-backend-and-cloud-functions)
-9. [Security Rules and Indexes](#9-security-rules-and-indexes)
-10. [Errors, Offline Behavior, and Monitoring](#10-errors-offline-behavior-and-monitoring)
-11. [Build Plan](#11-build-plan)
-12. [Testing and Release Checklist](#12-testing-and-release-checklist)
-13. [Decisions and Release Dependencies](#13-decisions-and-release-dependencies)
+1. [Verified Staging Facts](#1-verified-staging-facts)
+2. [Architecture Decisions](#2-architecture-decisions)
+3. [System Architecture](#3-system-architecture)
+4. [Data Model Used by the App](#4-data-model-used-by-the-app)
+5. [Cloud Functions](#5-cloud-functions)
+6. [Mobile Workflows](#6-mobile-workflows)
+7. [Code Reference](#7-code-reference)
+8. [Security Rules and Index](#8-security-rules-and-index)
+9. [Screen States](#9-screen-states)
+10. [App Migration Plan](#10-app-migration-plan)
+11. [Scale, Reliability, and Monitoring](#11-scale-reliability-and-monitoring)
+12. [Acceptance Tests and Dependencies](#12-acceptance-tests-and-dependencies)
 
 ---
 
-## 1. Overview and Principles
+## 1. Verified Staging Facts
 
-Each client has **one conversation** with their Godwit team. The mobile app and the CRM read and write the same Firestore documents. The app reuses the current login, active client profile, and Messages tab. There is no REST API, and the mobile app does not call Cloud Functions directly.
+Checked read-only on `debug-godwit-3bd83` on 29 December 2026: 9 `app_users`, 4 conversations, and 38 messages. Production was not inspected and must be checked before release.
 
-The client communicates with the assigned Relationship Manager and team members in this shared conversation. The CRM controls team assignments. Client-to-client messaging and separate conversations with individual staff members are outside the scope.
-
-### 1.1 Environments
-
-| Environment | Firebase project     | Usage              |
-| ----------- | -------------------- | ------------------ |
-| Staging     | `debug-godwit-3bd83` | Development and QA |
-| Production  | `godwittravel-ec131` | Live data only     |
-
-Keep the two environments in separate build profiles. The app and CRM must use the same project to exchange messages.
-
-### 1.2 Engineering rules
-
-1. **Screens never call Firebase.** Only the data layer does.
-2. **One message has one `messageId`**, created once and reused on every retry.
-3. **Server time orders messages.** Use `serverTimestamp()` instead of the phone clock.
-4. **Every counter and preview field has exactly one writer** for each operation.
-5. **Security rules enforce privacy.** Filtering in the app is only a second check.
-
-### 1.3 Release scope
-
-| Release        | Features                                                                                                                                     |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| First release  | Authenticated session, live two-way text chat, pagination, unread badge, read status, offline queue, retries, archived state, logout cleanup |
-| Second release | Display of invoice, quote, and trip cards; display of images and PDFs; push notifications; client uploads                                    |
-| Later release  | **Ask Godwit** from trips, enquiries, and invoices, with linked context                                                                      |
-
-Typing indicators, online presence, editing, and deleting sent messages are not part of the current data model.
-
-### 1.4 Changes from the earlier design
-
-| Area                         | Current specification                                                                                         | Owner           |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------- |
-| Message ordering             | `serverTimestamp()`; rules require `createdAt == request.time`                                                | Mobile and CRM  |
-| Archived conversations       | Message and preview must be written together; archived conversations reject both                              | Rules           |
-| Message validation           | Only listed fields are allowed; sender name must match `app_users`; client text messages cannot contain cards | Rules           |
-| Duplicate prevention         | Transaction reads the message document directly; no duplicate-check query                                     | Mobile          |
-| Counters and previews        | Single writer defined for each field                                                                          | CRM and backend |
-| Repeated or delayed triggers | Process each message once using a marker document                                                             | Backend         |
-| File uploads                 | Convert the local file URI into bytes or a Blob before uploading                                              | Mobile          |
-| Push notifications           | React Native Firebase Messaging on Android and iOS                                                            | Mobile          |
+| Question                                | Finding                                                                                    | Effect on the app                             |
+| --------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| Which message fields exist?             | All 38 messages use `sender.kind` and `visibility`. None has `senderType` or `isInternal`. | Use `sender.kind` and `visibility` only.      |
+| What do the deployed functions test?    | `sender.kind` and `visibility`. All three are active in `asia-south2`.                     | Keep the current write shape.                 |
+| Is the Auth UID the same as `clientId`? | No. All 9 accounts are mapped through `app_users/{uid}`.                                   | Resolve identity from `app_users/{uid}`.      |
+| Where is the client's name?             | `admins/{adminId}/clients/{clientId}.name`. No `app_users` document has `name`.            | Read the name from the client record.         |
+| Where is the client push token read?    | `admins/{adminId}/clients/{clientId}.fcmToken`, a single string.                           | Write that field.                             |
+| Must the app write `chatLog`?           | No. The CRM writes it for card and media sends, deletions, and team changes.               | Never read or write it.                       |
+| Who assigns staff?                      | The CRM. Saving a team also creates or updates the conversation. Functions assign nobody.  | Never choose staff.                           |
+| Are deleted messages in use?            | 4 messages have `deletedAt`; 3 are client-visible and still hold their content.            | Show a placeholder.                           |
+| Is the index ready?                     | `visibility` ascending, `createdAt` descending is ready.                                   | Keep the current query.                       |
+| Are security rules enforced?            | No. Staging allows every read and write.                                                   | Deploy the rules in section 8 before release. |
 
 ---
 
-## 2. Architecture
+## 2. Architecture Decisions
+
+| Topic                | Decision                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------- |
+| Message sender       | `sender.kind` is `client` or `godwit`.                                                |
+| Internal notes       | Query `visibility == 'client'`, enforce it in rules, and check again in the mapper.   |
+| Client unread count  | The CRM increments `unreadByClientCount`. The app only resets it.                     |
+| `awaitingStaffReply` | The app sets `true` when sending. The CRM and `onStaffMessage` clear it on a reply.   |
+| Staff unread count   | `onClientMessage` increments the `unreadByStaff` map.                                 |
+| Deleted messages     | Read `deletedAt` and show "This message was deleted".                                 |
+| Audit log            | `chatLog` is staff-only.                                                              |
+| File path            | `chat-media/{adminId}/{clientId}/{domain}/{entityId}/{fileName}`.                     |
+| Push token           | `clients/{clientId}.fcmToken`. One device per client until the backend supports more. |
+| Archived state       | `status == 'archived'`.                                                               |
+| Preview sender       | `lastMessageSenderKind`.                                                              |
+| Firebase SDK         | JS SDK for Auth, Firestore, and Storage. Native SDK only for push.                    |
+| Send method          | Transaction with an ID fixed before the first attempt, so retries cannot duplicate.   |
+
+Do not add `senderType`, `senderId`, `isInternal`, `lastMessageBy`, `isActive`, or `fcmTokens`. Neither the CRM nor the deployed functions use them.
+
+---
+
+## 3. System Architecture
 
 ```mermaid
 flowchart LR
-    UI[Messages Screen and HomeTabBar] --> H[ChatProvider and Hooks]
-    H --> O[Local Outbox]
-    H --> R[Chat Data Layer]
-    O --> R
+    UI[MessagesScreen and HomeTabBar] --> H[ChatProvider and useChatMessages]
+    H --> O[outbox.ts]
+    O --> A[(AsyncStorage)]
+    O --> R[chatRepository]
+    H --> R
     R <--> F[(Firestore)]
     CRM[Godwit CRM] <--> F
-    R --> S[Firebase Storage]
     F --> CF[Cloud Functions]
     CF --> F
-    CF --> P[Firebase Cloud Messaging]
+    CF --> P[FCM]
     P --> UI
+    P --> CRM
 ```
 
-### 2.1 Files
+### 3.1 Layer rules
 
-| File                                               | Status              | Responsibility                                              |
-| -------------------------------------------------- | ------------------- | ----------------------------------------------------------- |
-| `src/lib/firebase/chat/chatTypes.ts`               | New                 | Firestore conversation and message types                    |
-| `src/lib/firebase/chat/chatPaths.ts`               | New                 | Session type, document references, session validation       |
-| `src/lib/firebase/chat/chatSession.ts`             | New                 | Resolve and verify the chat session from `app_users/{uid}`  |
-| `src/lib/firebase/chat/chatRepository.ts`          | New                 | Listeners, pagination, sending, marking as read             |
-| `src/lib/firebase/chat/chatUpload.ts`              | New, second release | Attachment upload                                           |
-| `src/lib/firebase/chat/chatPush.ts`                | New, second release | Push token registration and notification taps               |
-| `src/features/messages/data/mapChatMessage.ts`     | New                 | Convert Firestore documents into UI models                  |
-| `src/features/messages/providers/ChatProvider.tsx` | New                 | Session-wide conversation listener, badge, outbox lifecycle |
-| `src/features/messages/hooks/useChatMessages.ts`   | New                 | Live message window and pagination                          |
-| `src/features/messages/outbox.ts`                  | New                 | Persistent offline queue and retries                        |
-| `src/features/messages/screens/MessagesScreen.tsx` | Existing            | Replace static data with live chat                          |
-| `src/features/messages/schemas/messageTypes.ts`    | Existing            | Add delivery status, attachments, and card types            |
-| `src/features/messages/components/`                | Existing            | Reuse bubbles, cards, avatars, and composer                 |
-| `src/features/home/components/HomeTabBar.tsx`      | Existing            | Display unread badge                                        |
-| `src/providers/AppProviders.tsx`                   | Existing            | Mount `ChatProvider` inside `AuthProvider`                  |
-| `src/auth/providers/AuthProvider.tsx`              | Existing            | Clean up chat before logout                                 |
+1. Screens and components never call Firebase. Firebase imports stay in `src/lib/firebase/`.
+2. The repository turns Firestore documents into normalized `ChatConversation` and `ChatMessage` objects. Raw snapshots never leave it.
+3. The mapper turns normalized messages into `MessageThreadItemData`. Components know only that model.
+4. `ChatProvider` owns everything that lives for the whole session. `useChatMessages` owns what lives while the screen is open.
 
-### 2.2 Existing modules to reuse
+### 3.2 Files
 
-- `src/lib/firebase/app.ts`, `firestore.ts`, and `firebaseAuth.ts`: existing Firebase JS SDK.
-- `src/lib/firebase/appUsers/validateClientAccess.ts`: existing client access validation.
-- `src/lib/session/useActiveClientProfile.ts`: active client profile.
-- `src/features/home/screens/MainTabScreen.tsx`: renders the Messages tab.
-- `src/features/home/tabBar/mainTabSelection.ts`: `requestMainTab('messages')`.
-- `src/ui/feedback/`: Godwit toasts, confirmation dialogs, and error cards.
+All paths are under `src/`.
 
-### 2.3 Dependencies
+| File                                           | Status         | Responsibility                                          |
+| ---------------------------------------------- | -------------- | ------------------------------------------------------- |
+| `lib/firebase/chat/chatTypes.ts`               | Update         | Normalized types, limits, and error codes               |
+| `lib/firebase/chat/chatPaths.ts`               | Keep           | Document references and session checks                  |
+| `lib/firebase/chat/chatSession.ts`             | Update         | Resolve, cache, and watch the session                   |
+| `lib/firebase/chat/chatRepository.ts`          | Update         | Listen, paginate, send, mark read                       |
+| `lib/firebase/chat/chatUpload.ts`              | New, release 2 | Attachment upload                                       |
+| `lib/firebase/chat/chatPush.ts`                | New, release 2 | Push token and notification handling                    |
+| `features/messages/chatFlags.ts`               | New            | Feature flag                                            |
+| `features/messages/chatLifecycle.ts`           | Keep           | Logout bridge between `AuthProvider` and `ChatProvider` |
+| `features/messages/data/mapChatMessage.ts`     | Update         | Normalized message to UI model, merging, timeline       |
+| `features/messages/providers/ChatProvider.tsx` | Update         | Conversation listener, badge, outbox lifecycle          |
+| `features/messages/hooks/useChatMessages.ts`   | Update         | Live window and older pages                             |
+| `features/messages/outbox.ts`                  | Update         | Persistent queue and retries                            |
+| `features/messages/schemas/messageTypes.ts`    | Update         | UI model                                                |
+| `features/messages/screens/MessagesScreen.tsx` | Update         | Screen states and user actions                          |
+| `features/messages/components/`                | Update         | Bubbles, cards, attachments, composer                   |
 
-The first release uses installed packages: Firebase, AsyncStorage, NetInfo, FlashList, Reanimated, and date-fns.
+`ChatProvider` is mounted inside `AuthProvider` in `src/providers/AppProviders.tsx`. Chat reuses `validateClientAccess`, `useActiveClientProfile`, `HomeTabBar`, `requestMainTab`, and `src/ui/feedback/`.
 
-For push notifications in the second release:
+### 3.3 Release scope
 
-```bash
-npx expo install @react-native-firebase/app @react-native-firebase/messaging expo-notifications expo-build-properties @react-native-async-storage/async-storage
-```
-
-- Add both React Native Firebase config plugins and the environment-specific `google-services.json` and `GoogleService-Info.plist` in the app configuration.
-- On iOS, upload the APNs key to Firebase and enable Push Notifications and Background Modes.
-- Follow the native setup instructions for the installed React Native Firebase version, and test an iOS build early.
-- Push requires a development or EAS build and testing on real devices.
-- Keep the Firebase JS SDK for Auth, Firestore, and Storage. Use React Native Firebase only for push.
+| Release | Features                                                                                                                                                                                                           |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1       | Session, live text chat, pagination, unread badge, read status, offline queue, retry, archived and deleted states, logout cleanup, feature flag. The basic cards and attachment rows already built stay available. |
+| 2       | Richer invoice, price, and trip cards; image thumbnails; push notifications; client uploads                                                                                                                        |
+| Later   | Ask Godwit with linked record context                                                                                                                                                                              |
 
 ---
 
-## 3. Firebase Data Model
-
-### 3.1 Paths
+## 4. Data Model Used by the App
 
 ```text
-app_users/{uid}
+app_users/{uid}                          role, status, adminId, clientId
 admins/{adminId}/
-  clients/{clientId}
-  staff/{staffId}
+  clients/{clientId}                     name, assignment fields, fcmToken
   conversations/{clientId}
     messages/{messageId}
-  chatEvents/{eventId}                 # proposed backend-only processing markers
+    chatLog/{logId}                      staff-only audit trail
 
-Firebase Storage:
-chat-attachments/{adminId}/{clientId}/{messageId}/{attachmentId}_{safeFileName}
+Storage: chat-media/{adminId}/{clientId}/{domain}/{entityId}/{timestamp}_{filename}
 ```
 
-The conversation ID is always equal to the CRM client ID. The Firebase Auth UID and the CRM client ID are different values.
+### 4.1 Conversation fields
 
-The mobile chat itself uses existing CRM collections and fields. The proposed backend adds `admins/{adminId}/chatEvents/{eventId}` to prevent duplicate processing. A future multi-device notification design could add `admins/{adminId}/clients/{clientId}/devices/{deviceId}`; it is not required for launch.
+| Field                                                                                                      | App reads | App writes                    |
+| ---------------------------------------------------------------------------------------------------------- | --------- | ----------------------------- |
+| `conversationId`, `adminId`, `clientId`, `clientName`                                                      | Yes       | On create                     |
+| `lastMessageId`, `lastMessageText` (max 160), `lastMessageAt`                                              | Yes       | With each send                |
+| `lastMessageSenderKind`, `lastMessageSenderName`, `lastMessageKind`, `lastMessageContextType`, `updatedAt` | Yes       | With each send                |
+| `awaitingStaffReply`                                                                                       | Yes       | `true` with each send         |
+| `unreadByClientCount`, `clientLastReadAt`                                                                  | Yes       | Reset only                    |
+| `status`, `team`, `primaryRmStaffId`, `assignedStaffIds`, `createdAt`                                      | Yes       | On create                     |
+| `unreadByStaffCount`, `unreadByStaff`, `unreadInternalByStaff`, `staffLastReadBy`                          | Never     | Empty defaults on create only |
+| `lastInternalNoteAt`                                                                                       | Never     | Never                         |
 
-### 3.2 Identity and related collections
+Treat every field as optional when reading. Some existing conversations have no `lastMessageSenderName` or `unreadByStaff`.
 
-| Path                                  | Fields used                                                                | Purpose                                                         |
-| ------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `app_users/{uid}`                     | `role`, `status`, `adminId`, `clientId`, `name`                            | Verify an active client and resolve the chat session            |
-| `admins/{adminId}/clients/{clientId}` | `name`, `primaryRmStaffId`, `assignedStaffIds`, `assignedTeam`, `fcmToken` | Backend assignment lookup and push token                        |
-| `admins/{adminId}/staff/{staffId}`    | `fcmToken`                                                                 | Backend staff notifications; mobile never reads this collection |
+### 4.2 Message fields written by the app
 
-### 3.3 Conversation document
+| Field                                                                   | Value                                                   |
+| ----------------------------------------------------------------------- | ------------------------------------------------------- |
+| `messageId`, `clientGeneratedId`                                        | Generated once; equals the document ID                  |
+| `conversationId`, `adminId`, `clientId`                                 | From the session                                        |
+| `sender`                                                                | `{ kind: 'client', clientUserId: uid, name, initials }` |
+| `visibility`                                                            | `'client'`                                              |
+| `channel`, `type`                                                       | `'app'`, `'text'`                                       |
+| `text`                                                                  | Trimmed, 1 to 8,000 characters                          |
+| `attachments`                                                           | `[]`                                                    |
+| `linkedContext`, `invoiceDetailCard`, `tripDetailCard`, `priceRateCard` | `null`                                                  |
+| `createdAt`                                                             | `serverTimestamp()`                                     |
 
-**Path:** `admins/{adminId}/conversations/{clientId}`
+`name` is the exact value of `clients/{clientId}.name`, or `'Client'` if that value is missing or empty. The app does not write `deletedAt` or `deletedByStaffId`; a missing `deletedAt` means the message is not deleted.
 
-| Field                    | Type                                            | Description                                                                     |
-| ------------------------ | ----------------------------------------------- | ------------------------------------------------------------------------------- |
-| `conversationId`         | string                                          | Same as `clientId`                                                              |
-| `adminId`                | string                                          | Organization ID                                                                 |
-| `clientId`               | string                                          | CRM client ID                                                                   |
-| `clientName`             | string                                          | Client display name                                                             |
-| `primaryRmStaffId`       | string or null                                  | Primary Relationship Manager                                                    |
-| `assignedStaffIds`       | string[]                                        | Assigned staff IDs                                                              |
-| `team`                   | array                                           | Objects containing `staffId`, `role` (`rm` or `member`), `name`, and `initials` |
-| `lastMessageId`          | string or null                                  | Latest message ID                                                               |
-| `lastMessageText`        | string                                          | Preview, maximum 160 characters                                                 |
-| `lastMessageAt`          | Timestamp or null                               | Time of the latest client-visible message                                       |
-| `lastMessageSenderKind`  | `client`, `godwit`, or null                     | Sender of the latest message                                                    |
-| `lastMessageSenderName`  | string or null                                  | Name of the latest sender                                                       |
-| `lastMessageKind`        | message type or null                            | Type of the latest message                                                      |
-| `lastMessageContextType` | `enquiry`, `sale`, `invoice`, `ledger`, or null | Context of the latest message                                                   |
-| `awaitingStaffReply`     | boolean                                         | Whether the client is waiting for staff                                         |
-| `status`                 | `pending`, `active`, `archived`                 | Conversation state                                                              |
-| `unreadByClientCount`    | number                                          | Unread messages for the client                                                  |
-| `unreadByStaff`          | map                                             | Unread messages per staff member                                                |
-| `unreadByStaffCount`     | number                                          | Existing CRM aggregate counter                                                  |
-| `unreadInternalByStaff`  | map                                             | Internal unread notes per staff member                                          |
-| `staffLastReadBy`        | map                                             | Last read time per staff member                                                 |
-| `clientLastReadAt`       | Timestamp or null                               | Last time the client read the chat                                              |
-| `lastInternalNoteAt`     | Timestamp, optional                             | Internal staff metadata; never displayed                                        |
-| `createdAt`              | Timestamp                                       | Creation time                                                                   |
-| `updatedAt`              | Timestamp                                       | Last update time                                                                |
+### 4.3 Content written by the CRM
 
-### 3.4 Message document
+| Object              | Fields used by the app                                                                                                                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sender`            | `kind`, `staffId`, `name`, `title`, `initials`                                                                                                                                                  |
+| `attachments[]`     | `id`, `name`, `mimeType`, `sizeBytes`, `storagePath`, `url`, `thumbnailUrl`                                                                                                                     |
+| `linkedContext`     | `domain`, `entityId`, `referenceCode`, `title`, `subtitle`                                                                                                                                      |
+| `invoiceDetailCard` | `billingKind`, `invoiceNo`, `eyebrow`, `statusBadge`, `title`, `billedToLabel`, `serviceDateLabel`, `issuedDateLabel`, `currency`, `totalAmount`, `billingNotes`, `documentUrl`, `documentName` |
+| `priceRateCard`     | `serviceType`, `eyebrow`, `title`, `datesLabel`, `currency`, `validUntil`, `rateOptions[]` (`optionId`, `name`, `rateLabel`, `totalAmount`, `inclusions`)                                       |
+| `tripDetailCard`    | `serviceType`, `eyebrow`, `title`, `datesLabel`, `status`, `highlights[]`, `confirmationNo`, `voucherUrl`                                                                                       |
 
-**Path:** `admins/{adminId}/conversations/{clientId}/messages/{messageId}`
+Cards are read-only. The invoice card has no line items, and the app does not write `clientActionState` or `selectedOptionId`.
 
-| Field                 | Type                                                    | Mobile value                                                  |
-| --------------------- | ------------------------------------------------------- | ------------------------------------------------------------- |
-| `messageId`           | string                                                  | Generated once; same as document ID                           |
-| `clientGeneratedId`   | string                                                  | Same as `messageId`                                           |
-| `conversationId`      | string                                                  | `clientId`                                                    |
-| `adminId`             | string                                                  | Session `adminId`                                             |
-| `clientId`            | string                                                  | Session `clientId`                                            |
-| `sender.kind`         | `client` or `godwit`                                    | `client`                                                      |
-| `sender.clientUserId` | string                                                  | Firebase Auth UID                                             |
-| `sender.staffId`      | string, optional                                        | Only on staff messages                                        |
-| `sender.name`         | string                                                  | Exact `app_users/{uid}.name`                                  |
-| `sender.title`        | string, optional                                        | Staff title; omitted by mobile                                |
-| `sender.initials`     | string                                                  | One or two characters                                         |
-| `visibility`          | `client` or `internal`                                  | Always `client`                                               |
-| `channel`             | `app`, `crm`, `whatsapp_log`, `email_log`, `phone_note` | Always `app`                                                  |
-| `type`                | string                                                  | `text` in the first release; `media` when uploads are enabled |
-| `text`                | string                                                  | Trimmed text, 1–8,000 characters; optional caption for media  |
-| `attachments`         | array                                                   | Empty for text                                                |
-| `linkedContext`       | object or null                                          | `null` until Ask Godwit is enabled                            |
-| `invoiceDetailCard`   | object or null                                          | Always `null` for client messages                             |
-| `tripDetailCard`      | object or null                                          | Always `null` for client messages                             |
-| `priceRateCard`       | object or null                                          | Always `null` for client messages                             |
-| `createdAt`           | Timestamp                                               | `serverTimestamp()`                                           |
+### 4.4 Rendering
 
-Messages are immutable after creation. Sending and failed states exist only on the device.
+Check these conditions in order:
 
-### 3.5 Nested content
+| Condition                      | Show                                         |
+| ------------------------------ | -------------------------------------------- |
+| `visibility` is not `'client'` | Nothing                                      |
+| `deletedAt` is set             | "This message was deleted"                   |
+| `invoiceDetailCard` is present | Invoice card with total and document action  |
+| `priceRateCard` is present     | Price card with one row per rate option      |
+| `tripDetailCard` is present    | Trip card with highlights and voucher action |
+| `attachments` is not empty     | Image thumbnails and file rows               |
+| `text` is not empty            | Text bubble                                  |
+| Anything else                  | "Godwit shared an update."                   |
 
-| Object              | Fields                                                                                                                                                    |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Attachment          | `id`, `name`, `mimeType`, `sizeBytes`, `url`, `storagePath`, optional `thumbnailUrl`; CRM also uses `domain`, `linkedEntityId`, and `docKind`             |
-| `linkedContext`     | `domain` (`enquiry`, `sale`, `invoice`, `ledger`), `entityId`, `referenceCode`, `title`; optional `serviceType`, `subtitle`, `statusBadge`, `amountLabel` |
-| `invoiceDetailCard` | `invoiceNo`, `title`, `billedToLabel`, `currency`, `totalAmount`, `documentUrl`; optional CRM billing details                                             |
-| `tripDetailCard`    | `saleId`, `serviceType`, `title`, `datesLabel`, `status`, `highlights`, optional `confirmationNo` and `voucherUrl`                                        |
-| `priceRateCard`     | `serviceType`, `title`, `currency`, `rateOptions`, optional `datesLabel` and `validUntil`                                                                 |
-
-### 3.6 Field ownership
-
-| Field or operation                                  | Only writer                                                      |
-| --------------------------------------------------- | ---------------------------------------------------------------- |
-| Preview fields and `awaitingStaffReply`             | The sender, in the same atomic write as the message              |
-| Increase `unreadByClientCount`                      | CRM, in the staff message batch                                  |
-| Reset `unreadByClientCount`; set `clientLastReadAt` | Mobile app                                                       |
-| Increase `unreadByStaff` for client messages        | `onClientMessage`                                                |
-| Staff read state and internal note counters         | CRM, or the existing function, but not both                      |
-| Team and status                                     | CRM; `onClientMessage` only when initializing a new conversation |
-| Client `fcmToken`                                   | Mobile app for its own client record                             |
-| `chatEvents`                                        | Cloud Functions                                                  |
+A card or attachment message keeps its `text` and `linkedContext` alongside the main content. `sender.kind == 'client'` is the client; every other sender is Godwit. Open only HTTPS links.
 
 ---
 
-## 4. Messages Screen Design
+## 5. Cloud Functions
 
-### 4.1 Layout
+These functions are deployed on staging in `asia-south2`. Their source is not in the local backend repository, so recover it before anyone redeploys them.
 
-```text
-┌──────────────────────────────────────┐
-│ Messages                             │
-│ Your Godwit travel team              │
-│ [AV] Relationship Manager + 2 members│
-├──────────────────────────────────────┤
-│ Offline banner (only when offline)   │
-│                                      │
-│              Today                   │
-│  (AV) Godwit staff message           │
-│                                      │
-│                 Client message       │
-│                          10:42 · Sent│
-│                                      │
-│                 [ New Messages ↓ ]   │
-├──────────────────────────────────────┤
-│ Related record chip (optional)       │
-│ [Attach] [ Message Godwit      ] [>] │
-├──────────────────────────────────────┤
-│ Floating HomeTabBar                  │
-└──────────────────────────────────────┘
-```
+| Function                 | Trigger                                                | What it does today                                                                                                                                                                       | What the app does                |
+| ------------------------ | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| `onClientMessage`        | New message with `sender.kind == 'client'`             | Sets `awaitingStaffReply`, rewrites preview fields, increments `unreadByStaff` for assigned staff, and pushes to team members or the primary RM                                          | Writes the message               |
+| `onStaffMessage`         | New message with `sender.kind == 'godwit'`             | For visible replies: clears `awaitingStaffReply`, rewrites preview fields, updates staff counters, and pushes to `clients.fcmToken`. For internal notes: updates internal metadata only. | Shows the badge and handles taps |
+| `onConversationAssigned` | `assignedStaffIds` changes on an existing conversation | Pushes to added and removed members                                                                                                                                                      | Shows the updated team header    |
 
-Keep the existing Godwit theme: forest green `#1B2915`, sand `#D8CDB8`, background `#EDECEA`, Cormorant Garamond for headings, and Manrope for body text. Use Title Case for headings.
-
-- Client messages appear on the right in forest-green bubbles.
-- Godwit messages appear on the left with the sender's avatar and name.
-- Insert date separators: **Today**, **Yesterday**, or a localized date.
-- Keep the composer above the keyboard on iOS and Android and clear of the floating tab bar.
-- Support small phones and tablets with the existing centered content width.
-- Allow multiline input that grows to a limited height. Show a character count when approaching 8,000 characters.
-- Hide the attachment button in the first release until uploads are implemented.
-
-### 4.2 Message rendering
-
-| Type                                           | Rendering                                            |
-| ---------------------------------------------- | ---------------------------------------------------- |
-| `text`                                         | Plain text bubble                                    |
-| `enquiry_query`, `invoice_query`, `sale_query` | Plain text bubble and linked-context chip if present |
-| `invoice_detail`                               | Invoice card with amount and PDF action              |
-| `media`                                        | Image previews and document rows                     |
-| `trip_detail`                                  | Trip card                                            |
-| `price_rate`                                   | Quote card                                           |
-| Unknown type or missing card data              | Plain text fallback                                  |
-
-In the first release, structured messages can use the text fallback. If a non-text message has no text, show a short neutral description such as "Godwit shared a document."
-
-The mapper must discard every message whose `visibility` is not `client`. Open only valid HTTPS links. Verify access before opening a linked record.
-
-### 4.3 Screen states
-
-| State                          | Display                                                          |
-| ------------------------------ | ---------------------------------------------------------------- |
-| Resolving session or loading   | Message skeleton                                                 |
-| Chat unavailable for account   | Explanation and option to contact support                        |
-| No conversation or no messages | Welcome state: invite the client to message their Godwit team    |
-| Loaded                         | Conversation with newest message at the bottom                   |
-| Loading older messages         | Small loader at the top                                          |
-| Beginning of history           | No further pagination requests                                   |
-| Offline                        | Inline banner; queued messages remain visible                    |
-| Listener error                 | Godwit error card with **Retry**                                 |
-| Permission denied              | Error card asking the client to sign in again or contact support |
-| Archived                       | Read-only history and a notice replacing the composer            |
-| Feature disabled               | Unavailable state; no chat listeners                             |
-
-### 4.4 Delivery indicators
-
-| Local state | Meaning                                                         | User action             |
-| ----------- | --------------------------------------------------------------- | ----------------------- |
-| Sending     | Saved locally and waiting for, or undergoing, a Firestore write | None                    |
-| Sent        | Firestore confirmed the message                                 | None                    |
-| Failed      | Validation or permission error                                  | **Retry** or **Remove** |
-
-**Sent** does not mean the staff member has read the message.
+- Functions run after the write and do not retry on failure. The message stays saved even if a count or push is lost.
+- **Sent** means Firestore accepted the message, not that staff received or read it.
+- Only the CRM increments `unreadByClientCount`. `onStaffMessage` must not start doing so.
+- Resetting the count to zero can hide a reply that lands just before the reset. This is accepted for release 1.
+- The push payload is `{ adminId, clientId, type: 'client_message' }`. It has no `messageId`.
 
 ---
 
-## 5. Operations and Triggers
+## 6. Mobile Workflows
 
-| Event                                   | Operation                                           | Firebase effect                             |
-| --------------------------------------- | --------------------------------------------------- | ------------------------------------------- |
-| Login or restored session validated     | Mount `ChatProvider`; `listenConversation`          | One conversation listener for the session   |
-| Session ready, second release           | `registerPush`, `onChatPushTap`                     | Save push token and handle notifications    |
-| Session ready                           | Restore outbox and `flush`                          | Send queued messages for this user          |
-| Messages focused and app active         | `useChatMessages(session, true)`                    | Listen to newest 50 client-visible messages |
-| User scrolls to oldest loaded message   | `loadMore`                                          | Read 30 older messages                      |
-| New messages visible                    | `markRead`                                          | Reset `unreadByClientCount`                 |
-| User taps Send                          | `enqueue`, then `flush`                             | One transaction writes message and preview  |
-| User taps Retry                         | Retry the same message ID, then `flush`             | No duplicate message                        |
-| Network returns or app foregrounds      | `flush`                                             | Send queued messages in order               |
-| Messages loses focus or app backgrounds | Set `active = false`                                | Stop message listener                       |
-| User attaches a file                    | `uploadChatFile`, then send media message           | Upload to Storage, then write Firestore     |
-| User taps push notification             | `onChatPushTap`                                     | Open Messages                               |
-| Logout or account switch                | Warn, unregister push, clear outbox, stop listeners | Remove token and local session data         |
+### 6.1 Start session
 
----
+1. Restore the Firebase login. `AuthProvider` validates access through `validateClientAccess`.
+2. Check the feature flag. If chat is off, start nothing.
+3. Read `app_users/{uid}`, require `role == 'client'` and `status == 'active'`, and match `adminId` and `clientId` with the active profile.
+4. Save the verified session under `chat-session:{uid}` in AsyncStorage.
+5. Start one listener on `app_users/{uid}` and one on the conversation. Restore the outbox and flush it.
+6. Stop chat and clear the cached session if access is removed or the mapping changes.
 
-## 6. End-to-End Workflows
+**Offline start.** If the read fails because of the network, use the cached session only when the same UID is signed in and the cached IDs match the active profile. A cached session can show and extend the outbox, but cannot read or write Firestore. On reconnect, verify the session again before flushing.
 
-### 6.1 Login and session initialization
+### 6.2 Open and read
 
-```mermaid
-sequenceDiagram
-    participant U as Client
-    participant A as Mobile App
-    participant F as Firestore
-    U->>A: Sign in or reopen app
-    A->>F: Read app_users/{uid}
-    F-->>A: Role, status, adminId, clientId, name
-    A->>A: Verify active client and profile
-    A->>F: Listen to own conversation
-    F-->>A: Team, status, unread count
-    A-->>U: Show unread badge on Messages tab
-```
+1. Listen to the newest 50 messages while the screen is focused and the app is active.
+2. Show the welcome state only when the server confirms an empty result. Opening the screen writes nothing.
+3. Load 30 older messages at a time and merge by ID.
+4. Keep loaded messages in memory for the session when the client switches tabs. If the next live window does not overlap them, reset to that window.
+5. Mark read only when the latest messages are visible and `unreadByClientCount > 0`, after a 600 ms debounce. Retry on reconnect and focus.
+6. Older pages are not live. A deletion there appears after the history is reloaded.
 
-1. The client signs in using the existing app login, or the app restores an existing Firebase session.
-2. The existing `validateClientAccess(uid)` confirms that the user is an active client.
-3. The chat data layer reads `app_users/{uid}` and builds:
+### 6.3 Send
 
-   ```ts
-   type ChatSession = {
-     uid: string;
-     adminId: string;
-     clientId: string;
-     clientName: string;
-   };
-   ```
+1. Validate the text, create `messageId`, save it to the outbox, and only then clear the input.
+2. Flush one message at a time, in order, each in its own transaction.
+3. If the message already exists from this user, treat the retry as successful.
+4. If no conversation exists, create it in the same transaction. Copy `primaryRmStaffId`, `assignedStaffIds`, and `assignedTeam` unchanged from the client record, as the CRM does. Rules reject any other value, so the client still cannot choose staff. Use `status: 'pending'`.
+5. On success, remove the item from storage and keep the bubble until the listener delivers it.
+6. Retry network and transient errors with backoff from 1 second up to 60 seconds, plus jitter.
+7. Mark permission, validation, and archived errors as failed.
+8. A failed message pauses the queue. Later messages show "Waiting to Send". The failed one offers **Retry** and **Remove**.
 
-4. `clientName` must be the exact value of `app_users/{uid}.name`, because security rules compare the two.
-5. Compare `adminId` and `clientId` with the active client profile. If they differ, do not start chat until the profile is refreshed.
-6. Do not enable chat for the development email fallback or for testing sessions without Firebase Auth.
-7. Mount the provider inside `AuthProvider` in `AppProviders`, keyed by `uid`, `adminId`, and `clientId`.
-8. Start one conversation listener. `HomeTabBar` reads the unread count from this provider.
-9. Restore this user's outbox and flush it.
-10. In the second release, register push notifications.
+### 6.4 Attachments (release 2)
 
-Monitor `app_users/{uid}` or revalidate when the app returns to the foreground. If the account becomes inactive or its client mapping changes, stop the current chat session.
-
-### 6.2 Open Messages
-
-1. The client taps **Messages**, and `MainTabScreen` displays `MessagesScreen`.
-2. The screen is active only when the Messages tab is selected, the root screen is focused, and `AppState` is `active`.
-3. Show a skeleton and start listening to the newest 50 messages with `visibility == 'client'`, ordered by `createdAt` descending.
-4. If there is no conversation or there are no messages, show the welcome state. **Opening the screen writes nothing.**
-5. Show team names from `conversation.team`. If no team is assigned, show "Your Godwit Team".
-6. Display messages with the newest at the bottom.
-7. If the conversation is archived, show history and disable the composer.
-8. Mark visible incoming messages as read according to section 6.6.
-
-### 6.3 Client sends a text message
-
-```mermaid
-sequenceDiagram
-    participant U as Client
-    participant A as Mobile App
-    participant F as Firestore
-    participant CF as onClientMessage
-    participant C as CRM
-    U->>A: Tap Send
-    A->>A: Validate and persist message in outbox
-    A-->>U: Show Sending
-    A->>F: Transaction: message + conversation preview
-    F-->>A: Commit confirmed
-    F-->>C: Live CRM listener
-    F->>CF: Message created
-    CF->>F: Increment staff unread counts once
-    CF-->>C: Push notification
-```
-
-1. Trim the draft. Ignore whitespace-only input and reject text longer than 8,000 characters.
-2. Generate the ID once:
-
-   ```ts
-   const messageId = `app_${session.uid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-   ```
-
-   The timestamp in the ID is only part of the identifier. It is not used to order messages.
-
-3. Persist the message to the outbox before clearing the composer. If local storage fails, keep the draft and show an error.
-4. Show the local message as **Sending**.
-5. `flush` starts a Firestore transaction.
-6. The transaction reads the message document and the conversation document.
-7. If the message already exists, finish successfully without writing again.
-8. If the conversation is archived, mark the message as failed.
-9. Otherwise, write the message and update the conversation preview atomically using server timestamps.
-10. After confirmation, remove the item from the outbox only when the saved message is available to the UI, or retain it temporarily in memory until the listener delivers it. This prevents the bubble from flickering.
-11. Merge saved and local messages by `messageId`, so each message appears once.
-12. The CRM receives the message through its Firestore listener.
-13. Firestore triggers `onClientMessage`, which updates staff unread counts and sends notifications.
-
-### 6.4 First message when no conversation exists
-
-1. The same transaction detects that the conversation does not exist.
-2. It creates the conversation with `status: 'pending'`, empty team assignments, and zero unread counters.
-3. It writes the first message in that transaction.
-4. `onClientMessage` reads the client's CRM record and copies `primaryRmStaffId`, `assignedStaffIds`, and `assignedTeam` into the conversation.
-5. If members are assigned, the function sets the status to `active`. Otherwise, the conversation remains `pending`.
-6. The function notifies the assigned staff.
-7. If nobody is assigned, the backend logs an alert, and the CRM must make the conversation visible to the team responsible for unassigned conversations.
-
-The client never assigns staff. If a conversation already exists, sending a message must preserve its team and status.
-
-### 6.5 Staff replies from the CRM
-
-1. Staff opens the client's conversation in the CRM.
-2. The CRM writes one batch containing:
-   - A new message with `sender.kind = 'godwit'`, `channel = 'crm'`, `visibility = 'client'`, and `createdAt = serverTimestamp()`.
-   - Updated conversation preview fields.
-   - `awaitingStaffReply = false`.
-   - `unreadByClientCount = increment(1)`.
-3. The mobile listener receives the message and displays it on the left.
-4. If the client is viewing the latest messages, scroll to the new message. If the client has scrolled up, show **New Messages**.
-5. `onStaffMessage` sends a push notification to the client. Under the single-writer design, it does not change the preview or the client unread counter.
-6. If the chat is visible, the app marks the message as read. Otherwise, the tab badge increases.
-
-### 6.6 Mark as read
-
-1. Mark as read only when all conditions are true:
-   - The Messages screen is focused.
-   - The app is in the foreground.
-   - The latest incoming messages are visible on screen.
-   - The conversation exists and `unreadByClientCount > 0`.
-2. Debounce the update briefly to combine several incoming messages.
-3. Run a transaction that sets `unreadByClientCount` to `0` and `clientLastReadAt` to `serverTimestamp()`.
-4. The conversation listener updates the tab badge.
-
-If the client is reading older history, do not clear unread messages that they have not seen. Never create a conversation just to mark it as read.
-
-### 6.7 Internal staff notes
-
-1. Staff creates a message with `visibility = 'internal'`.
-2. The mobile query excludes internal messages, and Firestore rules deny access to them.
-3. The CRM updates only internal-note metadata.
-4. Internal notes must never change `lastMessageText` or any other shared preview field.
-5. No notification is sent to the client.
-
-The current CRM `sendStaffText()` writes internal-note text into the shared preview. Fix this in the CRM and clean up existing `[Internal]` previews before launch.
-
-### 6.8 Load older messages
-
-1. The client scrolls near the oldest loaded message.
-2. If another page is already loading or the beginning of history has been reached, do nothing.
-3. Read 30 older client-visible messages using the oldest loaded document snapshot as the cursor.
-4. Merge the results by document ID while preserving the current scroll position.
-5. If fewer than 30 messages return, mark the beginning of history.
-
-When new messages arrive, retain previously loaded messages that move out of the live 50-message window. If a new live snapshot has no overlap with the previous window, reset to the latest window and allow the client to paginate again, preventing hidden gaps.
-
-### 6.9 Offline sending and retry
-
-```mermaid
-stateDiagram-v2
-    [*] --> Sending: User taps Send
-    Sending --> Sent: Transaction confirmed
-    Sending --> Sending: Offline or transient error
-    Sending --> Failed: Permission or validation error
-    Failed --> Sending: Retry with same ID
-    Failed --> [*]: Remove from local outbox
-```
-
-1. If the device is offline, keep the message in AsyncStorage and show the offline banner.
-2. When the network returns, the app foregrounds, or the user retries, call `flush`.
-3. Send messages sequentially in the order they were created.
-4. Use exponential backoff for transient failures while online.
-5. If a message fails permanently, pause later messages behind it by default, preserving order. The client can retry or remove the failed message.
-6. Retrying keeps the same ID and the same position in the queue.
-7. Removing a failed message removes only the local queued item. If an earlier attempt may have reached Firestore, check the live conversation before assuming it was never sent.
-8. If the app closes, restore the queue on the next launch for the same user.
-
-### 6.10 Receive and open push notifications
-
-1. After login, briefly explain why notifications are useful and request permission.
-2. Obtain the FCM token through React Native Firebase Messaging.
-3. Save the token and subscribe to token refreshes.
-4. On Android, create the `chat` notification channel.
-5. If the app is in the background or closed, the operating system displays the notification.
-6. When tapped, validate that `type == 'client_message'` and that `adminId` and `clientId` match the active session.
-7. If login is still loading, store the pending tap and process it after the session is ready.
-8. Navigate to the main screen and call `requestMainTab('messages')`.
-9. If the client is already viewing the chat, do not show a banner.
-10. Use generic lock-screen text, such as "You have a new message", without message content.
-
-The existing schema stores one token per client, so only the most recently registered device receives push notifications.
-
-### 6.11 Send attachments
-
-1. The client selects images or PDF documents.
-2. Validate the proposed limits: up to 5 files, 10 MB per image, and 20 MB per PDF. Confirm these limits with the CRM team.
-3. Convert HEIC images to JPEG so they display in CRM browsers.
-4. Show previews and allow the client to remove files before sending.
-5. Generate one message ID and upload each file to:
+1. Allow up to 5 files: JPEG, PNG, or WebP up to 10 MB and PDF up to 20 MB. Convert HEIC to JPEG.
+2. Copy picked files into app storage so they survive a restart.
+3. Fix each path when the file is queued:
 
    ```text
-   chat-attachments/{adminId}/{clientId}/{messageId}/{attachmentId}_{safeFileName}
+   chat-media/{adminId}/{clientId}/general/client-uploads/{messageId}_{index}_{safeFileName}
    ```
 
-6. Display upload progress.
-7. After every upload succeeds, write one `media` message and update the conversation preview atomically.
-8. On retry, reuse completed uploads.
-9. A scheduled backend job removes uploaded files that were never attached to a message.
+   The separate `client-uploads` folder keeps client uploads apart from CRM files, because the CRM stores internal-note files in the same `chat-media` tree.
 
-Before enabling uploads, extend security rules to validate every attachment's Storage path, type, and size.
+4. Read the file as a Blob and upload with `uploadBytesResumable`. On retry, reuse a file that already exists at that path.
+5. After every upload finishes, send one `media` message. Each attachment uses the CRM shape, with `domain: 'general'`, `linkedEntityId: null`, and `docKind: 'other'`.
+6. Delete the local copies after sending, removing, or logging out.
 
-### 6.12 Ask Godwit about a record
+### 6.5 Push (release 2)
 
-1. The client taps **Ask Godwit** on a trip, enquiry, or invoice.
-2. The app opens the same Messages conversation and displays a removable context chip.
-3. The client writes and sends a message.
-4. The message includes `linkedContext` with `domain`, `entityId`, `referenceCode`, and `title`.
-5. The conversation preview stores the corresponding `lastMessageContextType`.
-6. The CRM displays the message with the related record.
-7. When the client taps the context in chat, the app checks access before opening the record.
+1. Explain why notifications help, then ask for permission on iOS and Android 13 or later.
+2. Get the FCM token and save it to `clients/{clientId}.fcmToken`. Save it again on token refresh.
+3. Register `setBackgroundMessageHandler` in a custom entry file that then loads `expo-router/entry`.
+4. Handle `onMessage`, `onNotificationOpenedApp`, and `getInitialNotification`.
+5. Accept only `type == 'client_message'` with matching `adminId` and `clientId`, then call `requestMainTab('messages')`. Hold the tap until the session is ready, and deduplicate by the FCM message ID.
+6. Show no banner while the chat is open.
 
-### 6.13 Team changes and archived conversations
+This needs `@react-native-firebase/app`, `@react-native-firebase/messaging`, and a development or EAS build.
 
-- When the CRM changes the team, the conversation listener updates the header immediately.
-- `onConversationAssigned` notifies added and removed staff members.
-- The client keeps the same conversation and history.
-- If the CRM archives the conversation, the app disables the composer and keeps history visible.
-- If a queued message is sent after the conversation was archived, the transaction fails and the message shows as failed.
-- The client can send again only if the CRM reopens the conversation. Confirm this default with the product team.
+### 6.6 Logout or account switch
 
-### 6.14 Logout and account switching
+1. Warn if messages are unsent.
+2. Stop the outbox and listeners, and revoke the session so late callbacks are ignored.
+3. In release 2, clear `fcmToken` only if it still equals this device's token, with a short timeout. Then delete the local token.
+4. Clear the outbox, cached session, cached history, drafts, and local files.
+5. Sign out.
 
-```mermaid
-flowchart TD
-    A[Logout or account switch requested] --> B{Unsent messages?}
-    B -->|Yes| C[Warn client]
-    C -->|Cancel| D[Keep current session]
-    C -->|Continue| E[Stop outbox processing]
-    B -->|No| E
-    E --> F[Unregister push with timeout]
-    F --> G[Clear user outbox, drafts, and listeners]
-    G --> H[Sign out or switch account]
-```
+### 6.7 Ask Godwit (later)
 
-1. Before voluntary logout or account switching, check for unsent messages and ask the client to confirm.
-2. Stop processing the outbox and invalidate the current session generation.
-3. Remove the device push token before Firebase signs out, using a short timeout.
-4. Clear `chat-outbox:*` entries, drafts, and in-memory messages for that user.
-5. Stop all chat listeners.
-6. Complete the existing sign-out or account-switch flow.
-7. If the session expires unexpectedly, perform cleanup without blocking sign-out.
-8. Ignore callbacks from any previous session.
-
-If logout happens offline, the old push token may remain on the server. Generic notification text limits exposure. Delete the local FCM token when possible, and never open a notification belonging to another account.
-
-`AuthProvider` is above `ChatProvider`, so implement cleanup through a registered cleanup callback or a shared chat-session service. Do not create a circular dependency between the two providers.
+Open the same conversation with a removable context chip. The message carries `linkedContext` and the matching `enquiry_query`, `sale_query`, or `invoice_query` type, and the preview carries `lastMessageContextType`. Extend the rules first.
 
 ---
 
-## 7. Mobile Implementation Reference
+## 7. Code Reference
 
-### 7.1 Paths and session checks
+The existing functions in `chatRepository.ts` remain the base. The snippets below show only the changes.
+
+### 7.1 Types
 
 ```ts
-// src/lib/firebase/chat/chatPaths.ts
-import { collection, doc } from 'firebase/firestore';
-
-import { getFirebaseAuth } from '@/lib/firebase/firebaseAuth';
-import { db } from '@/lib/firebase/firestore';
-
-export type ChatSession = {
-  uid: string;
-  adminId: string;
-  clientId: string;
-  clientName: string;
+// chatTypes.ts
+export type ChatMessage = {
+  // ...existing fields
+  isDeleted: boolean;
 };
 
-export const conversationRef = (s: ChatSession) =>
-  doc(db, 'admins', s.adminId, 'conversations', s.clientId);
-
-export const messagesRef = (s: ChatSession) => collection(conversationRef(s), 'messages');
-
-export const clientRef = (s: ChatSession) => doc(db, 'admins', s.adminId, 'clients', s.clientId);
-
-export function assertSession(s: ChatSession) {
-  if (getFirebaseAuth().currentUser?.uid !== s.uid) {
-    throw new Error('session-changed');
-  }
-}
-```
-
-Also verify the active client profile when checking the session, because one Firebase user could switch between client accounts.
-
-### 7.2 Listeners and pagination
-
-```ts
-import {
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  startAfter,
-  where,
-  type QueryDocumentSnapshot,
-} from 'firebase/firestore';
-
-export function listenConversation(
-  s: ChatSession,
-  onData: (data: Record<string, unknown> | null) => void,
-  onError: (error: Error) => void,
-) {
-  return onSnapshot(
-    conversationRef(s),
-    (snap) => onData(snap.exists() ? snap.data() : null),
-    onError,
-  );
-}
-
-export function listenLatest(
-  s: ChatSession,
-  onDocs: (docs: QueryDocumentSnapshot[]) => void,
-  onError: (error: Error) => void,
-) {
-  return onSnapshot(
-    query(
-      messagesRef(s),
-      where('visibility', '==', 'client'),
-      orderBy('createdAt', 'desc'),
-      limit(50),
-    ),
-    (snap) => onDocs(snap.docs),
-    onError,
-  );
-}
-
-export function loadOlder(s: ChatSession, oldest: QueryDocumentSnapshot) {
-  return getDocs(
-    query(
-      messagesRef(s),
-      where('visibility', '==', 'client'),
-      orderBy('createdAt', 'desc'),
-      startAfter(oldest),
-      limit(30),
-    ),
-  );
-}
-```
-
-Read timestamps with `data({ serverTimestamps: 'estimate' })` and handle missing timestamps safely. Do not call `toMillis()` on a possibly null value.
-
-### 7.3 Send a text message
-
-```ts
-import { doc, runTransaction, serverTimestamp } from 'firebase/firestore';
-
-export type Outgoing = {
-  messageId: string;
-  text: string;
+// messageTypes.ts
+export type MessageThreadItemData = {
+  // ...existing fields
+  isDeleted?: boolean;
 };
+```
 
-export async function sendText(s: ChatSession, out: Outgoing, initials: string) {
-  assertSession(s);
+### 7.2 Normalize a document
 
-  const text = out.text.trim();
-  if (!text || text.length > 8000) throw new Error('invalid-text');
+```ts
+// chatRepository.ts, inside mapDocument
+if (data.visibility !== 'client' || !matchesScope(s, data)) return null;
 
-  const conv = conversationRef(s);
-  const msg = doc(messagesRef(s), out.messageId);
+const sender = record(data.sender) ?? {};
+const kind: ChatSenderKind = sender.kind === 'client' ? 'client' : 'godwit';
+const isDeleted = data.deletedAt != null;
 
-  await runTransaction(db, async (tx) => {
-    assertSession(s);
+// When isDeleted, drop the content here so it never reaches UI state.
+return {
+  // ...existing identity, sender, and cursor fields
+  isDeleted,
+  text: isDeleted ? '' : str(data.text),
+  attachments: isDeleted ? [] : mapAttachments(data.attachments),
+  linkedContext: isDeleted ? null : mapContext(data.linkedContext),
+  invoiceDetailCard: isDeleted ? null : mapInvoice(data.invoiceDetailCard),
+  tripDetailCard: isDeleted ? null : mapTrip(data.tripDetailCard),
+  priceRateCard: isDeleted ? null : mapPrice(data.priceRateCard),
+};
+```
 
-    const sent = await tx.get(msg);
-    const current = await tx.get(conv);
+### 7.3 Send
 
-    if (sent.exists()) return;
-    if (current.data()?.status === 'archived') throw new Error('archived');
+```ts
+// chatRepository.ts, inside the sendChatText transaction
+const sent = await tx.get(msg);
+const current = await tx.get(conv);
+const client = record((await tx.get(clientRef(s))).data()) ?? {};
+assertChatSession(s);
+// ...existing duplicate, scope, and archived checks
 
-    const now = serverTimestamp();
+const name = str(client.name) || 'Client';
+// Use `name` for sender.name, sender.initials, lastMessageSenderName, and clientName.
 
-    tx.set(msg, {
-      messageId: out.messageId,
-      clientGeneratedId: out.messageId,
-      conversationId: s.clientId,
-      adminId: s.adminId,
-      clientId: s.clientId,
-      sender: {
-        kind: 'client',
-        clientUserId: s.uid,
-        name: s.clientName,
-        initials,
-      },
-      visibility: 'client',
-      channel: 'app',
-      type: 'text',
-      text,
-      attachments: [],
-      linkedContext: null,
-      invoiceDetailCard: null,
-      tripDetailCard: null,
-      priceRateCard: null,
-      createdAt: now,
-    });
-
-    const preview = {
-      lastMessageId: out.messageId,
-      lastMessageText: text.slice(0, 160),
-      lastMessageAt: now,
-      lastMessageSenderKind: 'client',
-      lastMessageSenderName: s.clientName,
-      lastMessageKind: 'text',
-      lastMessageContextType: null,
-      awaitingStaffReply: true,
-      updatedAt: now,
-    };
-
-    if (current.exists()) {
-      tx.update(conv, preview);
-    } else {
-      tx.set(conv, {
-        ...preview,
-        conversationId: s.clientId,
-        adminId: s.adminId,
-        clientId: s.clientId,
-        clientName: s.clientName,
-        status: 'pending',
-        primaryRmStaffId: null,
-        assignedStaffIds: [],
-        team: [],
-        unreadByClientCount: 0,
-        unreadByStaffCount: 0,
-        unreadByStaff: {},
-        unreadInternalByStaff: {},
-        staffLastReadBy: {},
-        clientLastReadAt: null,
-        createdAt: now,
-      });
-    }
+if (!current.exists()) {
+  tx.set(conv, {
+    ...preview,
+    // ...existing defaults
+    clientName: name,
+    primaryRmStaffId: client.primaryRmStaffId ?? null,
+    assignedStaffIds: client.assignedStaffIds ?? [],
+    team: client.assignedTeam ?? [],
   });
 }
 ```
 
-### 7.4 Mark as read
+### 7.4 Listen, paginate, mark read
 
 ```ts
-export async function markRead(s: ChatSession) {
-  assertSession(s);
-  const ref = conversationRef(s);
+const visible = (s: ChatSession) =>
+  query(messagesRef(s), where('visibility', '==', 'client'), orderBy('createdAt', 'desc'));
 
-  await runTransaction(db, async (tx) => {
-    assertSession(s);
-    const snap = await tx.get(ref);
-    if (!snap.exists() || !(snap.data().unreadByClientCount > 0)) return;
+// listenLatestMessages: limit(51), { includeMetadataChanges: true }
+// loadOlderMessages:    startAfter(snapshot), limit(31)
+// The extra document only tells whether more history exists.
 
-    tx.update(ref, {
-      unreadByClientCount: 0,
-      clientLastReadAt: serverTimestamp(),
-    });
-  });
-}
+// markChatConversationRead, inside a transaction when unreadByClientCount > 0:
+tx.update(ref, { unreadByClientCount: 0, clientLastReadAt: serverTimestamp() });
 ```
 
-### 7.5 Outbox requirements
+### 7.5 Push token
 
-Store each user's queue under:
+```ts
+await updateDoc(clientRef(s), { fcmToken: token });
 
-```text
-chat-outbox:{uid}:{adminId}:{clientId}
+// Logout: do not remove a token that another device has saved since.
+await runTransaction(db, async (tx) => {
+  const snap = await tx.get(ref);
+  if (snap.data()?.fcmToken === token) tx.update(ref, { fcmToken: null });
+});
 ```
-
-Each entry contains `messageId`, `text`, local creation time for display, and `state` (`sending` or `failed`).
-
-- Serialize all storage updates so concurrent writes do not lose messages.
-- Use one flush process per session. If `flush` is requested while another flush is running, schedule another pass before exiting.
-- Check NetInfo before sending. If offline, leave messages queued.
-- Treat `unavailable`, `deadline-exceeded`, `aborted`, and network failures as retryable.
-- Treat permission and validation errors as failed.
-- Keep the original queue position when retrying.
-- On logout, prevent an in-flight operation from recreating a cleared queue.
-- Do not log queued message content.
-
-### 7.6 Provider and list requirements
-
-- Memoize the session object so listeners do not restart on every render.
-- Clear conversation state whenever the session changes.
-- Add a retry mechanism that recreates a listener after an error.
-- Use FlashList with bottom anchoring or an inverted layout, depending on the installed FlashList version.
-- Preserve the existing tab-bar scroll behavior.
-- Derive loading and reset state without violating the project's React Compiler lint rules.
-- Ignore pagination responses that return after the screen was reset or the session changed.
-
-### 7.7 Upload and push requirements
-
-For uploads, read the local URI into a Blob or byte array, verify the session again after reading, and upload with `uploadBytesResumable`. Report progress only when `totalBytes` is greater than zero. Write the Firestore message only after all uploads finish.
-
-For push, handle both `onNotificationOpenedApp` and `getInitialNotification`. Deduplicate notification taps so a cold start opens Messages only once.
 
 ---
 
-## 8. Backend and Cloud Functions
+## 8. Security Rules and Index
 
-The mobile app never calls Cloud Functions directly. All functions run in **asia-south2**.
+### 8.1 Firestore rules
 
-| Function                 | Trigger                         | Responsibility                                                                      |
-| ------------------------ | ------------------------------- | ----------------------------------------------------------------------------------- |
-| `onClientMessage`        | Message created by client       | Initialize team for a new conversation, increment staff unread counts, notify staff |
-| `onStaffMessage`         | Message created by staff        | Notify the client of a visible reply; preserve existing internal-note handling      |
-| `onConversationAssigned` | Conversation assignment changes | Notify added and removed staff                                                      |
-
-These functions are documented as already deployed, but their source was not found in the local backend repository. **Locate the deployed source before changing anything.** Deploying replacement functions with the same names would overwrite existing behavior.
-
-### 8.1 `onClientMessage` workflow
-
-1. Return if the message is not from a client or is not client-visible.
-2. Start a transaction and read `admins/{adminId}/chatEvents/client_{messageId}`.
-3. If the marker exists, stop because the event was already processed.
-4. Read the conversation.
-5. If the conversation is newly created and has no assigned team, copy the assignment from the client document.
-6. Increment `unreadByStaff.{staffId}` for each assigned staff member.
-7. Create the marker with an expiration time seven days later.
-8. After committing, send push notifications to assigned team members. If there are no members, notify all assigned staff, preserving the existing routing.
-9. If no staff are assigned, record an alert.
-
-### 8.2 `onStaffMessage` workflow
-
-1. For internal notes, preserve the existing staff-only behavior and send no client notification.
-2. For client-visible messages, create a unique processing marker.
-3. Read the client's push token.
-4. Send a generic notification with:
-
-   ```json
-   {
-     "adminId": "ADMIN_ID",
-     "clientId": "CLIENT_ID",
-     "type": "client_message"
-   }
-   ```
-
-5. Do not increment `unreadByClientCount` again, because the CRM already increments it.
-
-### 8.3 Compatibility requirements
-
-- Preserve existing notification payloads. The original guide defines staff notifications as `type: 'new_client_message'`; do not change this to `staff_message` unless the CRM is updated.
-- Remove duplicate preview and counter writes from existing functions only when the CRM and mobile app have both moved to the single-writer design.
-- Add a Firestore TTL policy on `chatEvents.expireAt`.
-- A crash after the database transaction and before sending a push can lose that notification. The message remains saved. If notification delivery must be more reliable, add a separate retryable notification state.
-- Coordinate the switch to server timestamps across CRM and mobile. Existing messages with client timestamps remain readable because both are Firestore Timestamp values.
-
----
-
-## 9. Security Rules and Indexes
-
-### 9.1 Permissions
-
-| Operation                            | Client permission                                                 |
-| ------------------------------------ | ----------------------------------------------------------------- |
-| Read own conversation                | Allowed                                                           |
-| Create own conversation              | Allowed only with the first message and without staff assignments |
-| Update conversation preview          | Allowed only with a new message and only if not archived          |
-| Mark own conversation as read        | Allowed                                                           |
-| Change team or status                | Denied                                                            |
-| Read own client-visible messages     | Allowed                                                           |
-| Read internal messages               | Denied                                                            |
-| Create valid text message            | Allowed                                                           |
-| Edit or delete messages              | Denied                                                            |
-| Access another client's conversation | Denied                                                            |
-| Read `chatEvents`                    | Denied                                                            |
-
-### 9.2 Proposed Firestore rules
-
-Merge these client rules into the active CRM rules and preserve staff permissions. Firestore rules are additive: any broader matching rule overrides these restrictions. Remove permissive development rules from production.
+These are proposed client rules and have not been run in the Emulator. Merge them into the full production rules inside `match /databases/{database}/documents`, keep staff permissions, and remove the open `/{document=**}` rule. Any broader matching rule overrides these limits. The rest of the app also needs its own rules before that open rule is removed.
 
 ```javascript
 function userPath() {
   return /databases/$(database)/documents/app_users/$(request.auth.uid);
 }
-
 function isChatClient(adminId, clientId) {
-  return request.auth != null
-    && exists(userPath())
+  return request.auth != null && exists(userPath())
     && get(userPath()).data.role == 'client'
     && get(userPath()).data.status == 'active'
     && get(userPath()).data.adminId == adminId
     && get(userPath()).data.clientId == clientId;
 }
-
 function previewFields() {
-  return [
-    'lastMessageId', 'lastMessageText', 'lastMessageAt',
-    'lastMessageSenderKind', 'lastMessageSenderName',
-    'lastMessageKind', 'lastMessageContextType',
-    'awaitingStaffReply', 'updatedAt'
-  ];
+  return ['lastMessageId', 'lastMessageText', 'lastMessageAt',
+    'lastMessageSenderKind', 'lastMessageSenderName', 'lastMessageKind',
+    'lastMessageContextType', 'awaitingStaffReply', 'updatedAt'];
+}
+
+match /app_users/{uid} {
+  allow get: if request.auth != null && request.auth.uid == uid;
+}
+
+// Release 2. Read access to the client record comes from the app's existing rules.
+match /admins/{adminId}/clients/{clientId} {
+  allow update: if isChatClient(adminId, clientId)
+    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fcmToken'])
+    && (request.resource.data.fcmToken == null
+      || (request.resource.data.fcmToken is string
+        && request.resource.data.fcmToken.size() > 0
+        && request.resource.data.fcmToken.size() <= 4096));
 }
 
 match /admins/{adminId}/conversations/{clientId} {
+  function client() {
+    return get(/databases/$(database)/documents/admins/$(adminId)/clients/$(clientId)).data;
+  }
+  function clientName() {
+    let n = client().get('name', '');
+    return n is string && n != '' ? n : 'Client';
+  }
+  function orDefault(field, fallback) {
+    let v = client().get(field, fallback);
+    return v == null ? fallback : v;
+  }
   function writesOwnNewMessage() {
     let d = request.resource.data;
     let p = /databases/$(database)/documents/admins/$(adminId)/conversations/$(clientId)/messages/$(d.lastMessageId);
     return !exists(p) && existsAfter(p)
       && getAfter(p).data.sender.clientUserId == request.auth.uid
       && d.lastMessageSenderKind == 'client'
-      && d.lastMessageSenderName == get(userPath()).data.name
+      && d.lastMessageSenderName == clientName()
       && d.lastMessageText is string && d.lastMessageText.size() <= 160
-      && d.lastMessageKind == 'text'
-      && d.lastMessageContextType == null
-      && d.lastMessageAt == request.time
-      && d.updatedAt == request.time
+      && d.lastMessageKind == 'text' && d.lastMessageContextType == null
+      && d.lastMessageAt == request.time && d.updatedAt == request.time
       && d.awaitingStaffReply == true;
   }
 
@@ -973,16 +465,15 @@ match /admins/{adminId}/conversations/{clientId} {
       'conversationId', 'adminId', 'clientId', 'clientName', 'status',
       'primaryRmStaffId', 'assignedStaffIds', 'team', 'unreadByClientCount',
       'unreadByStaffCount', 'unreadByStaff', 'unreadInternalByStaff',
-      'staffLastReadBy', 'clientLastReadAt', 'createdAt'
-    ]))
+      'staffLastReadBy', 'clientLastReadAt', 'createdAt']))
     && request.resource.data.conversationId == clientId
-    && request.resource.data.clientId == clientId
     && request.resource.data.adminId == adminId
-    && request.resource.data.clientName == get(userPath()).data.name
+    && request.resource.data.clientId == clientId
+    && request.resource.data.clientName == clientName()
     && request.resource.data.status == 'pending'
-    && request.resource.data.primaryRmStaffId == null
-    && request.resource.data.assignedStaffIds == []
-    && request.resource.data.team == []
+    && request.resource.data.primaryRmStaffId == orDefault('primaryRmStaffId', null)
+    && request.resource.data.assignedStaffIds == orDefault('assignedStaffIds', [])
+    && request.resource.data.team == orDefault('assignedTeam', [])
     && request.resource.data.unreadByClientCount == 0
     && request.resource.data.unreadByStaffCount == 0
     && request.resource.data.unreadByStaff == {}
@@ -993,120 +484,86 @@ match /admins/{adminId}/conversations/{clientId} {
     && writesOwnNewMessage();
 
   allow update: if isChatClient(adminId, clientId) && (
-    (
-      request.resource.data.diff(resource.data).affectedKeys()
-        .hasOnly(['unreadByClientCount', 'clientLastReadAt'])
-      && request.resource.data.unreadByClientCount == 0
-      && request.resource.data.clientLastReadAt == request.time
-    )
+    (request.resource.data.diff(resource.data).affectedKeys()
+       .hasOnly(['unreadByClientCount', 'clientLastReadAt'])
+     && request.resource.data.unreadByClientCount == 0
+     && request.resource.data.clientLastReadAt == request.time)
     ||
-    (
-      resource.data.get('status', 'pending') != 'archived'
-      && request.resource.data.diff(resource.data).affectedKeys()
-        .hasOnly(previewFields())
-      && writesOwnNewMessage()
-    )
-  );
+    (resource.data.get('status', 'pending') != 'archived'
+     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(previewFields())
+     && writesOwnNewMessage()));
 
   match /messages/{messageId} {
-    function validText() {
-      let m = request.resource.data;
-      return m.keys().hasOnly([
-          'messageId', 'clientGeneratedId', 'conversationId',
-          'adminId', 'clientId', 'sender', 'visibility', 'channel',
-          'type', 'text', 'attachments', 'linkedContext',
-          'invoiceDetailCard', 'tripDetailCard', 'priceRateCard', 'createdAt'
-        ])
-        && m.messageId == messageId
-        && m.clientGeneratedId == messageId
-        && m.conversationId == clientId
-        && m.clientId == clientId
-        && m.adminId == adminId
-        && m.sender.keys().hasOnly(['kind', 'clientUserId', 'name', 'initials'])
-        && m.sender.kind == 'client'
-        && m.sender.clientUserId == request.auth.uid
-        && m.sender.name == get(userPath()).data.name
-        && m.sender.initials is string
-        && m.sender.initials.size() <= 2
-        && m.visibility == 'client'
-        && m.channel == 'app'
-        && m.type == 'text'
-        && m.text is string
-        && m.text.size() > 0
-        && m.text.size() <= 8000
-        && m.attachments == []
-        && m.linkedContext == null
-        && m.invoiceDetailCard == null
-        && m.tripDetailCard == null
-        && m.priceRateCard == null
-        && m.createdAt == request.time;
-    }
-
     allow get: if isChatClient(adminId, clientId)
       && (resource == null || resource.data.visibility == 'client');
-
     allow list: if isChatClient(adminId, clientId)
       && resource.data.visibility == 'client';
 
     allow create: if isChatClient(adminId, clientId)
-      && validText()
+      && request.resource.data.keys().hasOnly(['messageId',
+        'clientGeneratedId', 'conversationId', 'adminId', 'clientId', 'sender',
+        'visibility', 'channel', 'type', 'text', 'attachments', 'linkedContext',
+        'invoiceDetailCard', 'tripDetailCard', 'priceRateCard', 'createdAt'])
+      && request.resource.data.messageId == messageId
+      && request.resource.data.clientGeneratedId == messageId
+      && request.resource.data.conversationId == clientId
+      && request.resource.data.adminId == adminId
+      && request.resource.data.clientId == clientId
+      && request.resource.data.sender.keys().hasOnly(['kind', 'clientUserId', 'name', 'initials'])
+      && request.resource.data.sender.kind == 'client'
+      && request.resource.data.sender.clientUserId == request.auth.uid
+      && request.resource.data.sender.name == clientName()
+      && request.resource.data.sender.initials is string
+      && request.resource.data.sender.initials.size() <= 2
+      && request.resource.data.visibility == 'client'
+      && request.resource.data.channel == 'app'
+      && request.resource.data.type == 'text'
+      && request.resource.data.text is string
+      && request.resource.data.text.size() > 0
+      && request.resource.data.text.size() <= 8000
+      && request.resource.data.attachments == []
+      && request.resource.data.linkedContext == null
+      && request.resource.data.invoiceDetailCard == null
+      && request.resource.data.tripDetailCard == null
+      && request.resource.data.priceRateCard == null
+      && request.resource.data.createdAt == request.time
       && getAfter(/databases/$(database)/documents/admins/$(adminId)/conversations/$(clientId))
            .data.lastMessageId == messageId;
 
     allow update, delete: if false;
   }
-}
 
-match /admins/{adminId}/chatEvents/{eventId} {
-  allow read, write: if false;
+  match /chatLog/{logId} {
+    allow read, write: if false;
+  }
 }
 ```
 
-The message-to-conversation link also means that a transaction must always update the conversation preview when creating a message. The server-timestamp transaction in section 7.3 does this.
+In the merged rules, staff keep access to `chatLog` and need a narrow update rule that allows only the soft delete.
 
-Extend the rules before enabling media or linked context. Test the merged rules in the Firebase Emulator, including existing staff operations.
+### 8.2 Storage rules (release 2)
 
-### 9.3 Push token privacy
-
-The client document contains internal and billing information. Prefer storing push tokens separately, for example in `admins/{adminId}/clients/{clientId}/devices/{deviceId}`, with access limited to the client and backend.
-
-This is a proposed schema change. If implemented, update the Cloud Functions to read the new location and migrate existing tokens. Until then, if the existing `clients/{clientId}.fcmToken` is used, allow the client to update only that field. Do not grant the client access to the entire client document solely for chat.
-
-### 9.4 Storage rules
+The app opens CRM files through the HTTPS `url` stored on the message, so clients get no direct access to the wider `chat-media` tree.
 
 ```javascript
-match /chat-attachments/{adminId}/{clientId}/{messageId}/{fileName} {
-  function isChatClient() {
+match /chat-media/{adminId}/{clientId}/general/client-uploads/{fileName} {
+  function own() {
     let u = firestore.get(
-      /databases/(default)/documents/app_users/$(request.auth.uid)
-    ).data;
-    return request.auth != null
-      && u.role == 'client'
-      && u.status == 'active'
-      && u.adminId == adminId
-      && u.clientId == clientId;
+      /databases/(default)/documents/app_users/$(request.auth.uid)).data;
+    return request.auth != null && u.role == 'client' && u.status == 'active'
+      && u.adminId == adminId && u.clientId == clientId;
   }
-
-  allow read: if isChatClient();
-
-  allow create: if isChatClient() && resource == null
-    && (
-      (request.resource.contentType.matches('image/(jpeg|png|webp|heic)')
-        && request.resource.size <= 10 * 1024 * 1024)
-      ||
-      (request.resource.contentType == 'application/pdf'
-        && request.resource.size <= 20 * 1024 * 1024)
-    );
-
+  allow get: if own();
+  allow create: if own() && resource == null
+    && ((request.resource.contentType.matches('image/(jpeg|png|webp)')
+         && request.resource.size <= 10 * 1024 * 1024)
+      || (request.resource.contentType == 'application/pdf'
+         && request.resource.size <= 20 * 1024 * 1024));
   allow update, delete: if false;
 }
 ```
 
-Add separate Storage permissions for authorized CRM staff. Do not log Firebase download URLs, because anyone with such a URL can access the file.
-
-### 9.5 Index
-
-Merge this index into the existing Firestore index configuration:
+### 8.3 Index
 
 ```json
 {
@@ -1119,96 +576,123 @@ Merge this index into the existing Firestore index configuration:
 }
 ```
 
-No additional index is needed for duplicate checking.
+Add this to the index file that is deployed, so a later deploy does not drop it.
+
+### 8.4 Known privacy gaps
+
+- Rules cannot hide single fields, so a client can read the whole conversation document.
+- All five CRM send methods copy internal-note text into `lastMessageText`. The app hides `[Internal]` previews, but only a CRM fix and a cleanup of old previews close the gap.
+- Deleted messages keep their content in Firestore. The CRM should clear it on delete.
+- Anyone holding a download URL can open the file. Never log these URLs.
 
 ---
 
-## 10. Errors, Offline Behavior, and Monitoring
+## 9. Screen States
 
-| Situation                | Behavior                                                                                                             |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| Offline                  | Show banner and keep outgoing messages in the outbox                                                                 |
-| Cold start while offline | Show queued messages; history loads after reconnecting because the JS SDK does not persist Firestore data by default |
-| Transient network error  | Keep message queued and retry with backoff                                                                           |
-| Permission denied        | Show error card; do not retry automatically                                                                          |
-| Listener error           | Show error card with Retry, which restarts the listener                                                              |
-| Missing index            | Log the error code and show a recoverable error                                                                      |
-| Archived conversation    | Show history and disable sending                                                                                     |
-| Session changed          | Stop all operations for the previous session                                                                         |
-| Local storage failure    | Preserve the draft and inform the client                                                                             |
+| State                   | Behavior                                                                   |
+| ----------------------- | -------------------------------------------------------------------------- |
+| Loading                 | Loading indicator                                                          |
+| Empty, server confirmed | Welcome card; opening writes nothing                                       |
+| Offline                 | Banner; queued messages stay visible. History is not kept after a restart. |
+| Sending, Waiting, Sent  | Delivery label under the bubble                                            |
+| Failed                  | Label with **Retry** and **Remove**                                        |
+| Deleted                 | Muted placeholder in the same position                                     |
+| Archived                | History only; a notice replaces the input                                  |
+| Listener error          | Error card with **Retry**; loaded messages stay visible                    |
+| Permission denied       | Ask the client to sign in again or contact Godwit                          |
+| Feature disabled        | Unavailable screen; no listeners and no badge                              |
 
-### Monitoring and cost
-
-- Report error codes to Sentry. Never include message text, file URLs, or push tokens.
-- Alert on Cloud Function failures, unassigned conversations, and client messages left unanswered beyond the service target.
-- Maintain at most one conversation listener per session and one message listener while the chat is active.
-- Set a Firebase budget alert.
-- Plan Firebase App Check before a wide release.
-- Use a remote feature flag to disable chat without releasing a new app version. Reuse an existing configuration mechanism if available; otherwise agree on where the flag will be stored.
+Keep the current theme: forest `#1B2915`, sand `#D8CDB8`, background `#EDECEA`, Cormorant Garamond headings, and Manrope body. Client bubbles sit on the right, Godwit messages on the left with avatar and name, with date separators and the input above the keyboard and tab bar.
 
 ---
 
-## 11. Build Plan
+## 10. App Migration Plan
 
-| Step | Work                                                         | Completion criteria                                        |
-| ---- | ------------------------------------------------------------ | ---------------------------------------------------------- |
-| 1    | Verify staging rules, functions, indexes, and CRM behavior   | Emulator rules tests pass and backend source is located    |
-| 2    | Build paths, session resolution, repository, and mapper      | Send and read work against the emulator                    |
-| 3    | Build provider, hooks, outbox, and live Messages screen      | Two-way text chat works with the CRM                       |
-| 4    | Add cards, media display, and fallback rendering             | All message types render safely                            |
-| 5    | Add push notifications, then client uploads                  | Notification taps work from a closed app on both platforms |
-| 6    | Add Ask Godwit entry points                                  | Linked context appears in the CRM                          |
-| 7    | Enable feature flag, run staff pilot, and roll out gradually | Release checklist is complete                              |
+### 10.1 Already built
 
-The first release includes steps 1–3, basic fallback rendering, and the feature flag.
+Session resolution and watching, live messages, pagination, idempotent sending, conversation creation, unread badge, mark as read, persistent outbox with backoff, the Waiting state, server-confirmed empty state, archived state, basic cards, attachment rows, and logout cleanup.
 
-### Rollback
+### 10.2 Release 1 changes
 
-Disable the remote feature flag to stop chat activity. Keep existing Firestore messages unchanged. Deploy backend changes in a way that remains compatible with the current CRM and previously released app versions.
+| Step | Files                                                                                                | Change                                                                                                                                            | Done when                                                          |
+| ---- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| 1    | `chatTypes.ts`, `chatRepository.ts`, `mapChatMessage.ts`, `messageTypes.ts`, `MessageThreadItem.tsx` | Handle `deletedAt` and strip deleted content in the repository                                                                                    | The 3 deleted client-visible staging messages show the placeholder |
+| 2    | `chatSession.ts`, `chatRepository.ts`                                                                | Take the sender name from `clients/{clientId}.name` inside the transaction. Stop reading `app_users.name`.                                        | New messages carry the client's name                               |
+| 3    | `chatRepository.ts`                                                                                  | Copy existing assignment fields when creating a conversation                                                                                      | A new conversation reaches the assigned team                       |
+| 4    | `chatRepository.ts`, `mapChatMessage.ts`                                                             | Choose cards by content, treat other senders as Godwit, and use the shared fallback                                                               | No visible message is silently dropped                             |
+| 5    | `AuthProvider.tsx`, `chatSession.ts`, `ChatProvider.tsx`, `outbox.ts`                                | Keep the stored session on a network error at startup and add the cached chat session. Purge queues only after a real sign-out or account change. | Queued messages survive an offline restart                         |
+| 6    | `ChatProvider.tsx`, `useChatMessages.ts`                                                             | Hold loaded history outside the screen, because switching tabs unmounts it. Bound it to about 300 messages.                                       | Returning to Messages keeps older pages                            |
+| 7    | `ChatProvider.tsx`, `MessageComposerBar.tsx`, `HomeTabBar.tsx`                                       | Keep the draft local to the composer and expose the unread count separately                                                                       | Typing does not re-render the tab bar                              |
+| 8    | `chatFlags.ts`, `ChatProvider.tsx`, `MessagesScreen.tsx`                                             | Add the feature flag                                                                                                                              | Turning it off stops listeners and keeps queued messages           |
+| 9    | `chatRepository.ts`, `outbox.ts`                                                                     | Add jitter to backoff and report error codes to Sentry                                                                                            | Errors appear without message content                              |
+| 10   | Test files                                                                                           | Unit tests for mapping, merging, and the outbox                                                                                                   | `npm test`, `npm run typecheck`, and `npm run lint` pass           |
 
----
+**Feature flag.** The app has no remote configuration today. Hide the source behind `chatFlags.ts` so the provider does not depend on it. The recommended source is a Firebase Remote Config boolean, `chat_enabled`, which needs no Firestore collection. Confirm that the chosen SDK supports React Native. Cache the last known value and fall back to a per-build default.
 
-## 12. Testing and Release Checklist
+**Rollout order.** Ship steps 1 to 3 before enforcing the rules in section 8, because older builds write an empty sender name.
 
-### Automated tests
+### 10.3 Later releases
 
-- Unit tests for mapping, visibility filtering, initials, date separators, and merging queued messages.
-- Unit tests for outbox ordering, persistence, retry, and logout cleanup.
-- Emulator tests for transactions, first conversation creation, archived conversations, and read status.
-- Emulator tests for Firestore and Storage security rules.
-- TypeScript and ESLint checks.
-
-### Acceptance tests
-
-- [ ] A client can read only their own conversation.
-- [ ] Internal notes and their previews never appear in the app.
-- [ ] A client cannot write extra fields, another sender name, or a custom timestamp.
-- [ ] Opening an empty chat writes nothing.
-- [ ] The first message creates a conversation and notifies the assigned team.
-- [ ] Client messages appear in the CRM in real time.
-- [ ] CRM replies appear in the app in real time.
-- [ ] Retrying or tapping Send repeatedly creates only one message.
-- [ ] Messages sent offline remain queued and send in order after reconnecting.
-- [ ] Queued messages survive an app restart for the same user.
-- [ ] A conversation with more than 50 messages opens at the latest message and loads older pages without gaps.
-- [ ] The unread badge updates on all tabs and clears only when messages are viewed.
-- [ ] Archived conversations reject new messages.
-- [ ] The keyboard does not cover the composer on iOS or Android.
-- [ ] Push notifications work in foreground, background, and closed states.
-- [ ] Logout and account switching leave no previous user's data or listeners.
-- [ ] A repeated Cloud Function event does not increase a counter twice.
-- [ ] Existing CRM conversations still load correctly.
+| Step | Work                                                            | Done when                                                 |
+| ---- | --------------------------------------------------------------- | --------------------------------------------------------- |
+| 11   | Richer cards and `expo-image` thumbnails                        | Every CRM card type renders on staging                    |
+| 12   | `chatUpload.ts`, media entries in the outbox, attachment picker | A retried upload creates one message                      |
+| 13   | `chatPush.ts` and a custom entry file                           | A tap opens Messages from a closed app on iOS and Android |
+| 14   | Ask Godwit                                                      | The linked record appears in the CRM                      |
 
 ---
 
-## 13. Decisions and Release Dependencies
+## 11. Scale, Reliability, and Monitoring
 
-| Decision                                                      | Default or required action                                             |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Can a client message an archived conversation?                | No, unless the product team decides otherwise                          |
-| Will the CRM use server timestamps and single-writer fields?  | Required for consistent ordering and unread counts                     |
-| Is one push device per client acceptable?                     | Acceptable for launch; separate token storage is preferred for privacy |
-| Who handles unassigned conversations?                         | CRM team must assign an owner                                          |
-| Where is the deployed Cloud Function source?                  | Backend team must locate it before deployment                          |
-| Are internal-note previews removed from shared conversations? | CRM must fix future writes and clean existing previews before launch   |
-| Are security rules and indexes deployed to staging?           | Required before end-to-end testing                                     |
+### 11.1 Cost and performance
+
+- Each signed-in client holds at most three listeners: `app_users`, the conversation, and the live window. The live window runs only while Messages is open.
+- Opening chat reads at most 51 messages, and each older page at most 31, however long the history is.
+- Data is partitioned per conversation, so growth in clients does not slow a single chat.
+- Keep FlashList virtualization. Include the content kind (text, card, media, deleted) in `getItemType` and memoize mapped items by ID.
+- Give thumbnails a fixed aspect ratio so loading images do not shift the list.
+
+### 11.2 Extending chat
+
+- **New message type:** add a normalizer in the repository and an entry in a mapper registry. Older app versions show the fallback.
+- **New outgoing type:** add an optional `kind` to queued items and treat a missing `kind` as `text`, so queues saved by older builds still load. Keep extra fields when retrying.
+- **Schema changes:** keep all Firestore field names inside `src/lib/firebase/chat/`.
+
+### 11.3 Monitoring and rollback
+
+- `logChatError` currently logs only in development. Send the scope and error code to Sentry in production. Never send message text, file URLs, or tokens.
+- Watch send failures, permission errors, and outbox storage failures.
+- Roll back by turning off the feature flag. Stored messages are untouched.
+
+---
+
+## 12. Acceptance Tests and Dependencies
+
+### 12.1 Acceptance tests
+
+- [ ] A client reads only their own conversation and never an internal note or `chatLog`.
+- [ ] Staff messages from the real CRM appear in the app.
+- [ ] Client messages appear in the CRM with the client's name.
+- [ ] One client message raises the staff count once, and one staff reply raises the client count once.
+- [ ] Repeated taps and retries create one message.
+- [ ] Offline messages survive an offline restart and send in order.
+- [ ] An empty chat writes nothing. The first message creates the conversation and reaches staff.
+- [ ] Older pages load without gaps.
+- [ ] Deleted messages show the placeholder, including a deletion made while the chat is open.
+- [ ] Archived conversations reject sends.
+- [ ] Logout leaves no data, listener, or device token when online.
+- [ ] Turning off the feature flag stops all chat listeners.
+
+### 12.2 Dependencies outside the app
+
+| Owner   | Needed                                                                                                     | Before    |
+| ------- | ---------------------------------------------------------------------------------------------------------- | --------- |
+| Backend | Deploy full security rules and the index; confirm the functions exist in production                        | Release 1 |
+| CRM     | Stop writing internal notes into the shared preview and clean old previews                                 | Release 1 |
+| CRM     | Load the newest messages. Current listeners load the oldest 50 or 300.                                     | Release 1 |
+| CRM     | Name an owner for conversations from clients with no assigned team. Only the admin "All" inbox shows them. | Release 1 |
+| CRM     | Clear content when deleting a message                                                                      | Release 1 |
+| Backend | Recover the function source. Optionally record processed events and ignore stale preview updates.          | Release 1 |
+| Backend | Replace message text in client pushes with generic text                                                    | Release 2 |
+| Backend | Extend Firestore rules for `media` messages and remove abandoned uploads                                   | Release 2 |
+| Backend | Support several devices per client, if required                                                            | Later     |

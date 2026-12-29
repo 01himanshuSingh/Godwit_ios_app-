@@ -26,12 +26,19 @@ import {
 } from '@/features/messages/outbox';
 import { isChatSessionActive, revokeChatSession } from '@/lib/firebase/chat/chatPaths';
 import {
+  getChatErrorKind,
   getChatErrorMessage,
   listenConversation,
+  logChatError,
   markChatConversationRead,
 } from '@/lib/firebase/chat/chatRepository';
 import { listenChatSession, resolveChatSession } from '@/lib/firebase/chat/chatSession';
-import { ChatError, type ChatConversation, type ChatSession } from '@/lib/firebase/chat/chatTypes';
+import {
+  ChatError,
+  type ChatConversation,
+  type ChatErrorKind,
+  type ChatSession,
+} from '@/lib/firebase/chat/chatTypes';
 import { subscribeFirebaseAuthState } from '@/lib/firebase/firebaseAuth';
 import { useActiveClientProfile } from '@/lib/session/useActiveClientProfile';
 import { GodwitAlert, showToast } from '@/ui/feedback/feedbackStore';
@@ -45,6 +52,7 @@ type ChatData = {
   outbox: readonly QueuedChatMessage[];
   recent: readonly QueuedChatMessage[];
   error: string | null;
+  errorKind: ChatErrorKind | null;
 };
 
 type ChatContextValue = ChatData & {
@@ -68,6 +76,7 @@ const EMPTY: ChatData = {
   outbox: [],
   recent: [],
   error: null,
+  errorKind: null,
 };
 
 const noop = () => undefined;
@@ -127,6 +136,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const runtimeRef = useRef<Runtime | null>(null);
   const cleanupRef = useRef<Promise<void>>(Promise.resolve());
   const readRef = useRef<Promise<void> | null>(null);
+  /** True when chat could not start because of the network, so it can restart by itself. */
+  const restartRef = useRef(false);
 
   useEffect(() => {
     return subscribeFirebaseAuthState((user) => {
@@ -147,6 +158,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!initialized) return;
 
+    restartRef.current = false;
     let active = true;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribers: (() => void)[] = [];
@@ -174,7 +186,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     };
 
     const fail = (error: unknown) => {
-      update({ loading: false, error: getChatErrorMessage(error) });
+      if (!active) return;
+      logChatError('conversation', error);
+      const errorKind = getChatErrorKind(error);
+      if (!runtime.session && errorKind === 'offline') restartRef.current = true;
+      update({ loading: false, error: getChatErrorMessage(error), errorKind });
     };
 
     const start = async () => {
@@ -254,12 +270,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         unsubscribers.push(
           listenChatSession(session, (error) => {
             if (!active) return;
+            logChatError('session', error);
             runtime.stop();
-            setData({ ...EMPTY, identity, error: getChatErrorMessage(error) });
+            setData({
+              ...EMPTY,
+              identity,
+              error: getChatErrorMessage(error),
+              errorKind: getChatErrorKind(error),
+            });
           }),
           listenConversation(
             session,
-            (conversation) => update({ conversation, conversationLoaded: true, error: null }),
+            (conversation) =>
+              update({ conversation, conversationLoaded: true, error: null, errorKind: null }),
             fail,
           ),
           subscribeChatOutbox(
@@ -303,9 +326,26 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [identity, initialized, revision]);
 
   useEffect(() => {
-    return NetInfo.addEventListener((state) => {
-      setOffline(state.isConnected === false || state.isInternetReachable === false);
+    const restart = () => {
+      if (!restartRef.current) return;
+      restartRef.current = false;
+      setRevision((value) => value + 1);
+    };
+
+    let wasOffline = false;
+    const unsubscribe = NetInfo.addEventListener((state) => {
+      const isOffline = state.isConnected === false || state.isInternetReachable === false;
+      setOffline(isOffline);
+      if (wasOffline && !isOffline) restart();
+      wasOffline = isOffline;
     });
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && !wasOffline) restart();
+    });
+    return () => {
+      unsubscribe();
+      appState.remove();
+    };
   }, []);
 
   useEffect(() => {
@@ -343,11 +383,27 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     return unregister;
   }, []);
 
-  const visible = useMemo(() => {
-    if (!identity) return { ...EMPTY, loading: !initialized };
+  const signedIn = Boolean(authSession);
+  const visible = useMemo<ChatData>(() => {
+    if (!identity) {
+      if (!initialized) return { ...EMPTY, loading: true };
+      if (!signedIn) return EMPTY;
+      // Signed in to the app, but chat has no verified Firebase user or client account.
+      return uid
+        ? {
+            ...EMPTY,
+            error: 'No Godwit client account was found for Messages. Please contact Godwit.',
+            errorKind: 'permission',
+          }
+        : {
+            ...EMPTY,
+            error: 'To use Messages, please sign out and sign in again with your email link.',
+            errorKind: 'auth',
+          };
+    }
     if (data.identity !== identity) return { ...EMPTY, identity, loading: true };
     return data;
-  }, [data, identity, initialized]);
+  }, [data, identity, initialized, signedIn, uid]);
 
   const session = visible.session;
   const archived = visible.conversation?.status === 'archived';

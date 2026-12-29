@@ -29,6 +29,7 @@ import {
   ChatError,
   type ChatAttachment,
   type ChatConversation,
+  type ChatErrorKind,
   type ChatInvoiceDetailCard,
   type ChatLinkedContext,
   type ChatMessage,
@@ -352,7 +353,11 @@ export function listenLatestMessages(
     { includeMetadataChanges: true },
     (snapshot) => {
       if (!active || !isChatSessionActive(s)) return;
-      onData(toPage(s, snapshot.docs, CHAT_LATEST_PAGE_SIZE, snapshot.metadata.fromCache));
+      try {
+        onData(toPage(s, snapshot.docs, CHAT_LATEST_PAGE_SIZE, snapshot.metadata.fromCache));
+      } catch (error) {
+        onError(error instanceof Error ? error : new Error('Could not load messages.'));
+      }
     },
     (error) => {
       if (active && isChatSessionActive(s)) onError(error);
@@ -567,14 +572,48 @@ export function isRetryableChatError(error: unknown): boolean {
   );
 }
 
+/** Classify an error so the UI can show the right exception card. */
+export function getChatErrorKind(error: unknown): ChatErrorKind {
+  if (error instanceof ChatError) {
+    if (error.code === 'access-denied') return 'permission';
+    if (
+      error.code === 'signed-out' ||
+      error.code === 'session-changed' ||
+      error.code === 'invalid-session'
+    ) {
+      return 'auth';
+    }
+    return 'unavailable';
+  }
+  const code = str(record(error)?.code).replace(/^firestore\//, '');
+  if (code === 'permission-denied') return 'permission';
+  if (code === 'unauthenticated') return 'auth';
+  if (code === 'resource-exhausted' || code === 'internal') return 'unavailable';
+  return isRetryableChatError(error) ? 'offline' : 'unavailable';
+}
+
 export function getChatErrorMessage(error: unknown): string {
   if (error instanceof ChatError) return error.message;
   const code = str(record(error)?.code).replace(/^firestore\//, '');
-  if (code === 'permission-denied' || code === 'unauthenticated') {
+  if (code === 'permission-denied') {
     return 'You don’t have access to this conversation. Please sign in again or contact Godwit.';
+  }
+  if (code === 'unauthenticated') {
+    return 'Your session has expired. Please sign out and sign in again.';
+  }
+  if (code === 'resource-exhausted' || code === 'internal' || code === 'failed-precondition') {
+    return 'Messages are temporarily unavailable. Please try again shortly.';
   }
   if (isRetryableChatError(error)) {
     return 'Couldn’t connect. Please check your internet connection and try again.';
   }
   return 'Something went wrong with Messages. Please try again.';
+}
+
+/** Log the real Firebase cause during development; users only see the friendly message. */
+export function logChatError(scope: string, error: unknown): void {
+  if (!__DEV__) return;
+  const code = str(record(error)?.code) || 'unknown';
+  const message = error instanceof Error ? error.message : String(error);
+  console.warn(`[chat:${scope}] ${code}: ${message}`);
 }
