@@ -1,8 +1,12 @@
-import { doc, getDoc, onSnapshot } from 'firebase/firestore';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { doc, getDocFromServer, onSnapshot } from 'firebase/firestore';
 
 import {
   assertChatSession,
+  assertLocalChatSession,
   isChatSessionActive,
+  isValidChatPathSegment,
+  registerOfflineChatSession,
   registerVerifiedChatSession,
   revokeChatSession,
 } from '@/lib/firebase/chat/chatPaths';
@@ -14,8 +18,18 @@ import {
   hydrateActiveClientProfile,
 } from '@/lib/session/activeClientProfile';
 
+const CACHE_PREFIX = 'chat-session:';
+
+function cacheKey(uid: string): string {
+  return `${CACHE_PREFIX}${encodeURIComponent(uid)}`;
+}
+
 function readId(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+function sessionChanged(): ChatError {
+  return new ChatError('session-changed', 'Your session has changed. Please sign in again.');
 }
 
 function parseAppUser(uid: string, data: Record<string, unknown> | undefined): ChatSession {
@@ -31,16 +45,32 @@ function parseAppUser(uid: string, data: Record<string, unknown> | undefined): C
 
   const profile = getActiveClientProfileSync();
   if (!profile || profile.adminId !== adminId || profile.clientId !== clientId) {
-    throw new ChatError('session-changed', 'Your session has changed. Please sign in again.');
+    throw sessionChanged();
   }
 
-  return {
-    uid,
-    adminId,
-    clientId,
-    // Preserve the stored value exactly for security-rule validation.
-    clientName: typeof data.name === 'string' ? data.name : '',
-  };
+  return { uid, adminId, clientId };
+}
+
+/** Remove every cached chat session from this device. */
+export async function clearCachedChatSessions(): Promise<void> {
+  try {
+    const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(CACHE_PREFIX));
+    if (keys.length) await AsyncStorage.multiRemove(keys);
+  } catch {
+    // A leftover entry is unusable without the same signed-in Firebase user.
+  }
+}
+
+async function cacheChatSession(s: ChatSession): Promise<void> {
+  await clearCachedChatSessions();
+  try {
+    await AsyncStorage.setItem(
+      cacheKey(s.uid),
+      JSON.stringify({ uid: s.uid, adminId: s.adminId, clientId: s.clientId }),
+    );
+  } catch {
+    // The cache only helps an offline start; chat works without it.
+  }
 }
 
 /**
@@ -55,17 +85,57 @@ export async function resolveChatSession(): Promise<ChatSession> {
 
   const uid = user.uid;
   await hydrateActiveClientProfile();
-  const snap = await getDoc(doc(db, 'app_users', uid));
+  // Only a server answer may verify the session or refresh the offline cache.
+  const snap = await getDocFromServer(doc(db, 'app_users', uid));
 
-  if (getFirebaseAuth().currentUser?.uid !== uid) {
-    throw new ChatError('session-changed', 'Your session has changed. Please sign in again.');
+  if (getFirebaseAuth().currentUser?.uid !== uid) throw sessionChanged();
+
+  let parsed: ChatSession;
+  try {
+    parsed = parseAppUser(uid, snap.exists() ? snap.data() : undefined);
+  } catch (error) {
+    await clearCachedChatSessions();
+    throw error;
   }
 
-  const session = registerVerifiedChatSession(
-    parseAppUser(uid, snap.exists() ? snap.data() : undefined),
-  );
+  await cacheChatSession(parsed);
+  if (getFirebaseAuth().currentUser?.uid !== uid) {
+    await clearCachedChatSessions();
+    throw sessionChanged();
+  }
+
+  const session = registerVerifiedChatSession(parsed);
   assertChatSession(session);
   return session;
+}
+
+/**
+ * Restore the last verified session for offline use. Call only after a network failure.
+ * The result can read and extend the local outbox but cannot touch Firestore.
+ */
+export async function restoreCachedChatSession(): Promise<ChatSession | null> {
+  const uid = getFirebaseAuth().currentUser?.uid;
+  if (!uid) return null;
+
+  try {
+    const raw = await AsyncStorage.getItem(cacheKey(uid));
+    if (!raw) return null;
+    const cached = JSON.parse(raw) as Partial<ChatSession> | null;
+    const adminId = readId(cached?.adminId);
+    const clientId = readId(cached?.clientId);
+    if (
+      cached?.uid !== uid ||
+      !isValidChatPathSegment(adminId) ||
+      !isValidChatPathSegment(clientId)
+    ) {
+      return null;
+    }
+    const session = registerOfflineChatSession({ uid, adminId, clientId });
+    assertLocalChatSession(session);
+    return session;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -81,6 +151,7 @@ export function listenChatSession(s: ChatSession, onInvalid: (error: Error) => v
     stopped = true;
     revokeChatSession(s);
     unsubscribe();
+    void clearCachedChatSessions();
     onInvalid(error);
   };
 
@@ -89,16 +160,8 @@ export function listenChatSession(s: ChatSession, onInvalid: (error: Error) => v
     (snap) => {
       if (stopped) return;
       try {
-        if (!isChatSessionActive(s)) {
-          throw new ChatError('session-changed', 'Your session has changed. Please sign in again.');
-        }
-        const next = parseAppUser(s.uid, snap.exists() ? snap.data() : undefined);
-        if (next.clientName !== s.clientName) {
-          throw new ChatError(
-            'session-changed',
-            'Your account details have changed. Please reopen Messages.',
-          );
-        }
+        if (!isChatSessionActive(s)) throw sessionChanged();
+        parseAppUser(s.uid, snap.exists() ? snap.data() : undefined);
       } catch (error) {
         invalidate(error instanceof Error ? error : new Error('Messages are unavailable.'));
       }

@@ -3,6 +3,10 @@
  * Plain JS so EAS CLI can read/write `extra.eas.projectId` without TS parse errors.
  */
 
+/* global __dirname */
+const fs = require('fs');
+const path = require('path');
+
 function resolveAppEnv() {
   const value = process.env.APP_ENV ?? 'development';
   if (value === 'development' || value === 'staging' || value === 'production') {
@@ -36,6 +40,78 @@ function androidPackage(appEnv) {
     default:
       return 'com.godwit.client.dev';
   }
+}
+
+/** Find a native Firebase config file: an EAS file variable, a per-env folder, or the root. */
+function findGoogleServicesFile(envName, appEnv, fileName) {
+  const fromEnv = process.env[envName]?.trim();
+  if (fromEnv) {
+    if (fs.existsSync(path.resolve(__dirname, fromEnv))) return fromEnv;
+    // EAS may expose the variable locally before the file is available.
+    if (process.env.EAS_BUILD === 'true') {
+      throw new Error(`${envName} points to a missing file: ${fromEnv}`);
+    }
+  }
+  return [`./firebase/${appEnv}/${fileName}`, `./${fileName}`].find((file) =>
+    fs.existsSync(path.resolve(__dirname, file)),
+  );
+}
+
+/** A token from the wrong project or app id never receives pushes, so fail the build early. */
+function resolveGoogleServices(appEnv, projectId) {
+  const read = (file) => fs.readFileSync(path.resolve(__dirname, file), 'utf8');
+  const ios = findGoogleServicesFile('GOOGLE_SERVICES_PLIST', appEnv, 'GoogleService-Info.plist');
+  const android = findGoogleServicesFile('GOOGLE_SERVICES_JSON', appEnv, 'google-services.json');
+
+  if (ios) {
+    const plist = read(ios);
+    const value = (key) =>
+      new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(plist)?.[1];
+    if (value('PROJECT_ID') !== projectId || value('BUNDLE_ID') !== iosBundleIdentifier(appEnv)) {
+      throw new Error(
+        `${ios} must be for project ${projectId} and bundle id ${iosBundleIdentifier(appEnv)}.`,
+      );
+    }
+  }
+  if (android) {
+    const json = JSON.parse(read(android));
+    const packages = (json.client ?? []).map(
+      (client) => client.client_info?.android_client_info?.package_name,
+    );
+    if (json.project_info?.project_id !== projectId || !packages.includes(androidPackage(appEnv))) {
+      throw new Error(
+        `${android} must be for project ${projectId} and package ${androidPackage(appEnv)}.`,
+      );
+    }
+  }
+  return { ios, android };
+}
+
+/**
+ * Native Firebase is used only for push. Each platform is configured when its file exists,
+ * so builds without these files still work, with push turned off.
+ */
+function withFirebaseMessaging(config) {
+  const { withPlugins } = require('expo/config-plugins');
+  const root = path.dirname(require.resolve('@react-native-firebase/app/package.json'));
+  const ios = require(path.join(root, 'plugin/build/ios'));
+  const android = require(path.join(root, 'plugin/build/android'));
+
+  return withPlugins(config, [
+    // The pods are always linked, and static frameworks need CocoaPods instead of SPM.
+    [ios.withIosDisableSPM, { ios: { disableSPM: true } }],
+    ...(config.ios?.googleServicesFile
+      ? [ios.withFirebaseAppDelegate, ios.withIosGoogleServicesFile]
+      : []),
+    ...(config.android?.googleServicesFile
+      ? [
+          android.withBuildscriptDependency,
+          android.withApplyGoogleServicesPlugin,
+          android.withCopyAndroidGoogleServices,
+          '@react-native-firebase/messaging',
+        ]
+      : []),
+  ]);
 }
 
 module.exports = ({ config }) => {
@@ -78,6 +154,8 @@ module.exports = ({ config }) => {
     ],
   }));
 
+  const googleServices = resolveGoogleServices(appEnv, firebaseProjectId);
+
   return {
     ...config,
     name: 'Godwit',
@@ -93,6 +171,7 @@ module.exports = ({ config }) => {
       supportsTablet: false,
       bundleIdentifier: iosBundleIdentifier(appEnv),
       usesAppleSignIn: true,
+      ...(googleServices.ios ? { googleServicesFile: googleServices.ios } : {}),
       associatedDomains: firebaseLinkHosts.map((host) => `applinks:${host}`),
       infoPlist: {
         CFBundleDisplayName: 'Godwit',
@@ -105,6 +184,7 @@ module.exports = ({ config }) => {
     },
     android: {
       package: androidPackage(appEnv),
+      ...(googleServices.android ? { googleServicesFile: googleServices.android } : {}),
       /** Launcher label under the icon */
       label: 'Godwit',
       adaptiveIcon: {
@@ -153,6 +233,7 @@ module.exports = ({ config }) => {
         },
       ],
       'expo-notifications',
+      withFirebaseMessaging,
       [
         'expo-splash-screen',
         {

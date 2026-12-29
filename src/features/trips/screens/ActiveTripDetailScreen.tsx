@@ -26,6 +26,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { HOME_TAB_BAR_CONTENT_HEIGHT } from '@/features/home/components/HomeTabBar';
+import { AskGodwitButton } from '@/features/messages/components/AskGodwitButton';
 import { AirActiveTripBody } from '@/features/trips/air/AirActiveTripBody';
 import { ChauffeurActiveTripBody } from '@/features/trips/chauffeur/ChauffeurActiveTripBody';
 import { GenericActiveTripBody } from '@/features/trips/components/GenericActiveTripBody';
@@ -221,6 +222,18 @@ export function ActiveTripDetailScreen({ adminId, clientId, saleId }: ActiveTrip
                 <TripDocumentsCard voucherUrl={detail.voucherUrl} fileLabel={detail.title} />
               </View>
             ) : null}
+
+            <AskGodwitButton
+              adminId={scopedAdminId}
+              clientId={scopedClientId}
+              context={{
+                domain: 'sale',
+                entityId: detail.saleId || scopedSaleId,
+                referenceCode: detail.confirmationNo ?? '',
+                title: detail.title || detail.serviceTypeLabel || 'Trip',
+                subtitle: detail.subtitle || detail.serviceTypeLabel || undefined,
+              }}
+            />
           </>
         ) : null}
       </ScrollView>

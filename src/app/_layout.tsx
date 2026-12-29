@@ -16,11 +16,14 @@ import {
   subscribeMainTabRequest,
   type MainTabKey,
 } from '@/features/home/tabBar/mainTabSelection';
+import { initMonitoring } from '@/lib/monitoring';
 import { AppProviders } from '@/providers/AppProviders';
 import { GodwitBootGate } from '@/ui/boot/GodwitBootGate';
 import { GodwitExceptionCard } from '@/ui/feedback/GodwitExceptionCard';
 import { GodwitFeedbackHost } from '@/ui/feedback/GodwitFeedbackHost';
 import { colors } from '@/ui/tokens/colors';
+
+initMonitoring();
 
 function resolveActiveFooterTab(segments: string[], mainTab: MainTabKey): MainTabKey {
   const first = segments[0];

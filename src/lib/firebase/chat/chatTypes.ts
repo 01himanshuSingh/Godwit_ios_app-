@@ -19,8 +19,6 @@ export type ChatSession = Readonly<{
   uid: string;
   adminId: string;
   clientId: string;
-  /** Exact app_users/{uid}.name, as required by the proposed security rules. */
-  clientName: string;
 }>;
 
 export type ChatTeamMember = {
@@ -57,6 +55,8 @@ export type ChatLinkedContext = {
   subtitle?: string;
 };
 
+export type ChatBillingKind = 'invoice' | 'receipt' | 'balance_due';
+
 export type ChatInvoiceDetailCard = {
   invoiceNo: string;
   title: string;
@@ -65,6 +65,14 @@ export type ChatInvoiceDetailCard = {
   totalAmount: number | null;
   documentUrl: string | null;
   eyebrow?: string;
+  billingKind?: ChatBillingKind;
+  statusBadge?: string;
+  /** Already formatted by the CRM, for example "Due 4 May". */
+  serviceDateLabel?: string;
+  /** Already formatted by the CRM, for example "Issued 1 May". */
+  issuedDateLabel?: string;
+  billingNotes?: string;
+  documentName?: string;
 };
 
 export type ChatTripDetailCard = {
@@ -75,6 +83,7 @@ export type ChatTripDetailCard = {
   highlights: { label: string; value: string }[];
   voucherUrl: string | null;
   eyebrow?: string;
+  confirmationNo?: string;
 };
 
 export type ChatPriceRateCard = {
@@ -133,6 +142,8 @@ export type ChatMessage = {
   channel: string;
   /** Preserve unknown types so the UI can render a text fallback. */
   type: ChatMessageType | (string & {});
+  /** Soft-deleted by staff. Content fields are always empty when true. */
+  isDeleted: boolean;
   text: string;
   attachments: ChatAttachment[];
   linkedContext: ChatLinkedContext | null;
@@ -153,9 +164,35 @@ export type ChatMessagePage = {
   fromCache: boolean;
 };
 
+/** A validated file chosen on this device, before it is queued. */
+export type ChatPickedFile = {
+  uri: string;
+  name: string;
+  mimeType: ChatUploadMimeType;
+  sizeBytes: number;
+};
+
+/** A queued file. Its Storage path is fixed when queued, so retries reuse the same object. */
+export type ChatUploadFile = {
+  id: string;
+  name: string;
+  mimeType: ChatUploadMimeType;
+  sizeBytes: number;
+  /** Relative name inside the outbox folder; iOS changes absolute paths between app updates. */
+  localName: string;
+  storagePath: string;
+  /** Set once uploaded, so a later retry does not upload again. */
+  url?: string;
+};
+
 export type OutgoingChatText = {
   messageId: string;
   text: string;
+  linkedContext?: ChatLinkedContext;
+};
+
+export type OutgoingChatMessage = OutgoingChatText & {
+  attachments?: ChatAttachment[];
 };
 
 export type ChatErrorCode =
@@ -165,6 +202,8 @@ export type ChatErrorCode =
   | 'invalid-session'
   | 'invalid-text'
   | 'invalid-message'
+  | 'invalid-file'
+  | 'missing-file'
   | 'invalid-cursor'
   | 'archived'
   | 'outbox-storage';
@@ -185,3 +224,32 @@ export class ChatError extends Error {
 export const CHAT_MAX_TEXT_LENGTH = 8000;
 export const CHAT_LATEST_PAGE_SIZE = 50;
 export const CHAT_OLDER_PAGE_SIZE = 30;
+
+export const CHAT_MAX_ATTACHMENTS = 5;
+export const CHAT_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const CHAT_MAX_PDF_BYTES = 20 * 1024 * 1024;
+
+export const CHAT_UPLOAD_TYPES = {
+  'image/jpeg': { extension: 'jpg', maxBytes: CHAT_MAX_IMAGE_BYTES },
+  'image/png': { extension: 'png', maxBytes: CHAT_MAX_IMAGE_BYTES },
+  'image/webp': { extension: 'webp', maxBytes: CHAT_MAX_IMAGE_BYTES },
+  'application/pdf': { extension: 'pdf', maxBytes: CHAT_MAX_PDF_BYTES },
+} as const;
+
+export type ChatUploadMimeType = keyof typeof CHAT_UPLOAD_TYPES;
+
+export function isChatUploadMimeType(value: unknown): value is ChatUploadMimeType {
+  return (
+    typeof value === 'string' && Object.prototype.hasOwnProperty.call(CHAT_UPLOAD_TYPES, value)
+  );
+}
+
+/** Folder reserved for files the client uploads. */
+export function chatUploadFolder(s: Pick<ChatSession, 'adminId' | 'clientId'>): string {
+  return `chat-media/${s.adminId}/${s.clientId}/general/client-uploads`;
+}
+
+/** Records a client may ask about. */
+export function isAskableChatDomain(domain: unknown): domain is 'enquiry' | 'sale' | 'invoice' {
+  return domain === 'enquiry' || domain === 'sale' || domain === 'invoice';
+}

@@ -21,19 +21,31 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { APP_HEADER_HEIGHT } from '@/features/home/components/HomeHeader';
 import { useHomeTabBarScrollProps } from '@/features/home/tabBar/HomeTabBarVisibility';
+import { setChatVisible } from '@/features/messages/chatNavigation';
 import { MessageAvatar } from '@/features/messages/components/MessageAvatar';
-import { MessageComposerBar } from '@/features/messages/components/MessageComposerBar';
+import {
+  MessageComposerBar,
+  type MessageComposerHandle,
+} from '@/features/messages/components/MessageComposerBar';
 import {
   MessageThreadCard,
   type MessageThreadListRef,
 } from '@/features/messages/components/MessageThreadCard';
 import { MessagesEmptyCard } from '@/features/messages/components/MessagesEmptyCard';
+import { pickChatFiles } from '@/features/messages/data/pickChatFiles';
 import { useChatMessages } from '@/features/messages/hooks/useChatMessages';
 import { useChat } from '@/features/messages/providers/ChatProvider';
 import type { MessageStructuredCardData } from '@/features/messages/schemas/messageTypes';
+import { openDocumentInApp } from '@/lib/documents/documentFileActions';
+import { documentFileKindFromUrl } from '@/lib/documents/documentFileKinds';
 import { chatSessionKey } from '@/lib/firebase/chat/chatPaths';
+import { dismissChatNotifications } from '@/lib/firebase/chat/chatPush';
 import { getChatErrorMessage } from '@/lib/firebase/chat/chatRepository';
-import { CHAT_MAX_TEXT_LENGTH } from '@/lib/firebase/chat/chatTypes';
+import {
+  CHAT_MAX_ATTACHMENTS,
+  CHAT_MAX_TEXT_LENGTH,
+  type ChatPickedFile,
+} from '@/lib/firebase/chat/chatTypes';
 import { GodwitAlert, showToast } from '@/ui/feedback/feedbackStore';
 import { GodwitExceptionCard } from '@/ui/feedback/GodwitExceptionCard';
 import { colors } from '@/ui/tokens/colors';
@@ -55,9 +67,11 @@ function MessagesContent() {
     conversation,
     conversationLoaded,
     offline,
-    draft,
-    setDraft,
+    offlineSession,
+    memory,
     sendText,
+    linkedContext,
+    clearLinkedContext,
     retryMessage,
     removeMessage,
     markRead,
@@ -66,15 +80,16 @@ function MessagesContent() {
   } = chat;
 
   const listRef = useRef<MessageThreadListRef>(null);
-  const sendingRef = useRef(false);
-  const draftRef = useRef(draft);
+  const composerRef = useRef<MessageComposerHandle>(null);
   const atBottomRef = useRef(true);
 
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
-  const [sending, setSending] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const [unseenCount, setUnseenCount] = useState(0);
+  const [files, setFiles] = useState(() => memory.getDraftFiles());
+  const [attaching, setAttaching] = useState(false);
+  const pickingRef = useRef(false);
 
   const active = focused && appActive;
   const thread = useChatMessages(session, active);
@@ -84,10 +99,6 @@ function MessagesContent() {
   const compact = width < 360;
   const pagePad = compact ? 12 : width >= 768 ? 32 : 16;
   const headerTop = compact ? 10 : width >= 768 ? 20 : 14;
-
-  useEffect(() => {
-    draftRef.current = draft;
-  }, [draft]);
 
   const scrollToLatest = useCallback((animated = true) => {
     listRef.current?.scrollToEnd({ animated });
@@ -181,32 +192,66 @@ function MessagesContent() {
     [tabScroll],
   );
 
-  const handleSend = useCallback(async () => {
-    const text = draftRef.current;
-    if (sendingRef.current || !text.trim() || archived) return;
+  const hasSession = Boolean(session);
+  useEffect(() => {
+    if (!active || !hasSession) return;
+    setChatVisible(true);
+    dismissChatNotifications();
+    return () => setChatVisible(false);
+  }, [active, hasSession]);
 
-    sendingRef.current = true;
-    setSending(true);
+  const updateFiles = useCallback(
+    (next: readonly ChatPickedFile[]) => {
+      memory.setDraftFiles(next);
+      setFiles(next);
+    },
+    [memory],
+  );
+
+  const handleAttach = useCallback(async () => {
+    if (pickingRef.current) return;
+    pickingRef.current = true;
     try {
-      await sendText(text);
-      if (draftRef.current === text) {
-        draftRef.current = '';
-        setDraft('');
+      const picked = await pickChatFiles(memory.getDraftFiles().length, () => setAttaching(true));
+      if (picked.length) {
+        updateFiles([...memory.getDraftFiles(), ...picked].slice(0, CHAT_MAX_ATTACHMENTS));
       }
-      atBottomRef.current = true;
-      setAtBottom(true);
-      setUnseenCount(0);
-    } catch (error) {
-      showToast({
-        title: 'Couldn’t send message',
-        message: getChatErrorMessage(error),
-        tone: 'error',
-      });
     } finally {
-      sendingRef.current = false;
-      setSending(false);
+      pickingRef.current = false;
+      setAttaching(false);
     }
-  }, [archived, sendText, setDraft]);
+  }, [memory, updateFiles]);
+
+  const handleRemoveFile = useCallback(
+    (index: number) => updateFiles(memory.getDraftFiles().filter((_, i) => i !== index)),
+    [memory, updateFiles],
+  );
+
+  const handleSend = useCallback(
+    async (text: string) => {
+      if (archived) return false;
+      try {
+        await sendText(text, files);
+        if (files.length) updateFiles([]);
+        atBottomRef.current = true;
+        setAtBottom(true);
+        setUnseenCount(0);
+        return true;
+      } catch (error) {
+        showToast({
+          title: 'Couldn’t send message',
+          message: getChatErrorMessage(error),
+          tone: 'error',
+        });
+        return false;
+      }
+    },
+    [archived, files, sendText, updateFiles],
+  );
+
+  const handleSuggestion = useCallback((text: string) => {
+    composerRef.current?.fill(text);
+  }, []);
 
   const handleRetry = useCallback(
     (messageId: string) => {
@@ -247,8 +292,12 @@ function MessagesContent() {
     [removeMessage],
   );
 
-  const handleOpenUrl = useCallback((url: string) => {
+  const handleOpenUrl = useCallback((url: string, title?: string) => {
     if (!/^https:\/\//i.test(url)) return;
+    if (documentFileKindFromUrl(url) === 'image') {
+      void openDocumentInApp(url, title || 'Image');
+      return;
+    }
     void Linking.openURL(url).catch(() => {
       showToast({ title: 'Couldn’t open document', message: 'Please try again.', tone: 'error' });
     });
@@ -256,7 +305,7 @@ function MessagesContent() {
 
   const handleCardAction = useCallback(
     (card: MessageStructuredCardData) => {
-      if (card.actionUrl) handleOpenUrl(card.actionUrl);
+      if (card.actionUrl) handleOpenUrl(card.actionUrl, card.title);
     },
     [handleOpenUrl],
   );
@@ -278,10 +327,22 @@ function MessagesContent() {
     : 'Your Godwit travel team, one conversation away.';
 
   const initialLoading =
-    chat.loading || (Boolean(session) && !chat.error && (!conversationLoaded || loading));
+    chat.loading ||
+    (Boolean(session) && !offlineSession && !chat.error && (!conversationLoaded || loading));
 
   let body;
-  if (initialLoading) {
+  if (!chat.enabled) {
+    body = (
+      <ScrollView contentContainerStyle={styles.centerScroll}>
+        <GodwitExceptionCard
+          title="Messages Unavailable"
+          message="Chat is turned off right now. Please contact your Godwit travel team directly."
+          kind="unavailable"
+          icon="message-circle"
+        />
+      </ScrollView>
+    );
+  } else if (initialLoading) {
     body = (
       <View style={styles.center} accessibilityLabel="Loading messages">
         <ActivityIndicator color={colors.forest} />
@@ -319,7 +380,7 @@ function MessagesContent() {
           title="Waiting for Connection"
           message="Your conversation will appear here as soon as you’re back online."
           kind="offline"
-          onRetry={thread.retry}
+          onRetry={offlineSession ? reconnect : thread.retry}
         />
       </ScrollView>
     );
@@ -331,7 +392,7 @@ function MessagesContent() {
         onScroll={tabScroll}
         scrollEventThrottle={tabBarScroll.scrollEventThrottle}
       >
-        <MessagesEmptyCard onSelectSuggestion={archived ? undefined : setDraft} />
+        <MessagesEmptyCard onSelectSuggestion={archived ? undefined : handleSuggestion} />
       </ScrollView>
     );
   } else {
@@ -404,11 +465,13 @@ function MessagesContent() {
           </View>
         </View>
 
-        {offline ? (
+        {chat.enabled && (offline || offlineSession) ? (
           <View style={styles.offline} accessibilityLiveRegion="polite">
             <Feather name="wifi-off" size={14} color={colors.fieldLabel} />
             <Text style={styles.offlineText}>
-              You’re offline. Messages will send when you reconnect.
+              {offline
+                ? 'You’re offline. Messages will send when you reconnect.'
+                : 'Reconnecting. Your messages will send shortly.'}
             </Text>
           </View>
         ) : null}
@@ -416,19 +479,24 @@ function MessagesContent() {
         {body}
       </View>
 
-      <MessageComposerBar
-        value={draft}
-        onChangeText={(text) => {
-          draftRef.current = text;
-          setDraft(text);
-        }}
-        onPressSend={() => void handleSend()}
-        keyboardOpen={keyboardOpen}
-        disabled={composerDisabled}
-        disabledMessage={disabledMessage}
-        sending={sending}
-        maxLength={CHAT_MAX_TEXT_LENGTH}
-      />
+      {chat.enabled ? (
+        <MessageComposerBar
+          ref={composerRef}
+          getInitialDraft={memory.getDraft}
+          onDraftChange={memory.setDraft}
+          onSend={handleSend}
+          onPressAttach={() => void handleAttach()}
+          attaching={attaching}
+          files={files}
+          onRemoveFile={handleRemoveFile}
+          linkedContext={linkedContext}
+          onRemoveContext={clearLinkedContext}
+          keyboardOpen={keyboardOpen}
+          disabled={composerDisabled}
+          disabledMessage={disabledMessage}
+          maxLength={CHAT_MAX_TEXT_LENGTH}
+        />
+      ) : null}
     </>
   );
 

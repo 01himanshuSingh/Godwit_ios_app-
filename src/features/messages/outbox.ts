@@ -2,21 +2,42 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 
 import {
-  assertChatSession,
+  assertLocalChatSession,
   chatSessionKey,
   isChatSessionActive,
+  isOfflineChatSession,
 } from '@/lib/firebase/chat/chatPaths';
 import {
   createOutgoingChatText,
   getChatErrorMessage,
   isRetryableChatError,
-  sendChatText,
+  logChatError,
+  sendChatMessage,
 } from '@/lib/firebase/chat/chatRepository';
-import { ChatError, type ChatSession } from '@/lib/firebase/chat/chatTypes';
+import {
+  ChatError,
+  isAskableChatDomain,
+  type ChatLinkedContext,
+  type ChatPickedFile,
+  type ChatSession,
+  type ChatUploadFile,
+} from '@/lib/firebase/chat/chatTypes';
+import {
+  cancelChatUploads,
+  deleteStagedChatFiles,
+  isChatUploadFile,
+  pruneStagedChatFiles,
+  stageChatFiles,
+  uploadChatFiles,
+} from '@/lib/firebase/chat/chatUpload';
 
 export type QueuedChatMessage = {
   messageId: string;
   text: string;
+  /** Missing on queues saved by older builds, which only sent text. */
+  kind?: 'text' | 'media';
+  files?: ChatUploadFile[];
+  linkedContext?: ChatLinkedContext;
   /** Local time used only to display an unsent message. */
   localCreatedAtMs: number;
   state: 'sending' | 'failed';
@@ -28,7 +49,14 @@ export type QueuedChatMessage = {
 export type ChatFlushResult = {
   status: 'idle' | 'offline' | 'retry' | 'blocked' | 'stopped';
   sentIds: string[];
+  /** Sent media messages with their uploaded URLs, because local copies are already gone. */
+  sentMedia?: QueuedChatMessage[];
   retryAfterMs?: number;
+};
+
+export type ChatSendExtras = {
+  files?: readonly ChatPickedFile[];
+  linkedContext?: ChatLinkedContext | null;
 };
 
 const PREFIX = 'chat-outbox:';
@@ -67,8 +95,55 @@ function isQueuedMessage(value: unknown): value is QueuedChatMessage {
     typeof item.text === 'string' &&
     typeof item.localCreatedAtMs === 'number' &&
     (item.state === 'sending' || item.state === 'failed') &&
-    typeof item.attempts === 'number'
+    typeof item.attempts === 'number' &&
+    (item.linkedContext === undefined ||
+      (isAskableChatDomain(item.linkedContext?.domain) &&
+        typeof item.linkedContext.entityId === 'string')) &&
+    (item.kind === 'media'
+      ? Array.isArray(item.files) && item.files.length > 0 && item.files.every(isChatUploadFile)
+      : (item.kind === undefined || item.kind === 'text') && item.files === undefined)
   );
+}
+
+type ProgressListener = () => void;
+const progress = new Map<string, number>();
+const progressListeners = new Set<ProgressListener>();
+
+function setProgress(messageId: string, fraction: number | null): void {
+  // Whole steps of 5% keep re-renders down.
+  const next = fraction === null ? undefined : Math.floor(fraction * 20) * 5;
+  if (progress.get(messageId) === next) return;
+  if (next === undefined) progress.delete(messageId);
+  else progress.set(messageId, next);
+  progressListeners.forEach((listener) => listener());
+}
+
+/** Upload progress in percent, or null when this message is not uploading. */
+export function getChatUploadProgress(messageId: string): number | null {
+  return progress.get(messageId) ?? null;
+}
+
+export function subscribeChatUploadProgress(listener: ProgressListener): () => void {
+  progressListeners.add(listener);
+  return () => {
+    progressListeners.delete(listener);
+  };
+}
+
+/** Remove local files that no stored queue refers to. Call inside the storage lock. */
+async function pruneFiles(): Promise<void> {
+  try {
+    const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(PREFIX));
+    const keep: string[] = [];
+    for (const key of keys) {
+      for (const item of await readKey(key)) {
+        if (item.kind === 'media') keep.push(item.messageId);
+      }
+    }
+    await pruneStagedChatFiles(keep);
+  } catch {
+    // Never delete files when the queues cannot be read.
+  }
 }
 
 async function readKey(key: string): Promise<QueuedChatMessage[]> {
@@ -114,7 +189,7 @@ async function writeKey(key: string, messages: QueuedChatMessage[]): Promise<voi
 }
 
 function assertWritable(s: ChatSession): void {
-  assertChatSession(s);
+  assertLocalChatSession(s);
   if (suspended.has(storageKey(s))) {
     throw new ChatError('session-changed', 'Your session has changed. Please sign in again.');
   }
@@ -144,7 +219,7 @@ function mutate(
 
 /** Re-enable the queue when a verified session starts after logout or cancellation. */
 export function activateChatOutbox(s: ChatSession): void {
-  assertChatSession(s);
+  assertLocalChatSession(s);
   suspended.delete(storageKey(s));
 }
 
@@ -198,17 +273,52 @@ export function subscribeChatOutbox(
 }
 
 /** Persist before clearing the composer. The caller then invokes flushChatOutbox. */
-export async function enqueueChatText(s: ChatSession, text: string): Promise<QueuedChatMessage> {
+export async function enqueueChatText(
+  s: ChatSession,
+  text: string,
+  extras: ChatSendExtras = {},
+): Promise<QueuedChatMessage> {
   assertWritable(s);
-  const outgoing = createOutgoingChatText(s, text);
+  const picked = extras.files ?? [];
+  const outgoing = createOutgoingChatText(s, text, {
+    linkedContext: extras.linkedContext,
+    hasFiles: picked.length > 0,
+  });
   const item: QueuedChatMessage = {
     ...outgoing,
     localCreatedAtMs: Date.now(),
     state: 'sending',
     attempts: 0,
   };
-  await mutate(s, (messages) => [...messages, item]);
-  return item;
+  if (!picked.length) {
+    await mutate(s, (messages) => [...messages, item]);
+    return item;
+  }
+
+  const key = storageKey(s);
+  const started = generation(key);
+  const assertCurrent = () => {
+    assertWritable(s);
+    if (generation(key) !== started) {
+      throw new ChatError('session-changed', 'Your session has changed. Please sign in again.');
+    }
+  };
+  // Copy and persist under one lock, so cleanup cannot remove files that are being queued.
+  return withStorageLock(async () => {
+    assertCurrent();
+    const current = await readKey(key);
+    assertCurrent();
+    const files = await stageChatFiles(s, item.messageId, picked);
+    const media: QueuedChatMessage = { ...item, kind: 'media', files };
+    try {
+      assertCurrent();
+      await writeKey(key, [...current, media]);
+    } catch (error) {
+      await deleteStagedChatFiles(item.messageId);
+      throw error;
+    }
+    return media;
+  });
 }
 
 /** Retry with the original ID and preserve the message's position in the queue. */
@@ -216,22 +326,65 @@ export async function retryChatMessage(s: ChatSession, messageId: string): Promi
   await mutate(s, (messages) =>
     messages.map((item) => {
       if (item.messageId !== messageId) return item;
-      return {
-        messageId: item.messageId,
-        text: item.text,
-        localCreatedAtMs: item.localCreatedAtMs,
-        state: 'sending',
-        attempts: 0,
-      };
+      const next: QueuedChatMessage = { ...item, state: 'sending', attempts: 0 };
+      delete next.errorCode;
+      delete next.errorMessage;
+      return next;
     }),
   );
 }
 
 /** Remove only a failed local message; an in-flight message may already be saved. */
 export async function removeFailedChatMessage(s: ChatSession, messageId: string): Promise<void> {
+  let hadFiles = false;
   await mutate(s, (messages) =>
-    messages.filter((item) => !(item.messageId === messageId && item.state === 'failed')),
+    messages.filter((item) => {
+      const remove = item.messageId === messageId && item.state === 'failed';
+      if (remove && item.kind === 'media') hadFiles = true;
+      return !remove;
+    }),
   );
+  if (hadFiles) await deleteStagedChatFiles(messageId);
+}
+
+/** Upload any files, then write the message. Returns the message as it was sent. */
+async function deliver(
+  s: ChatSession,
+  item: QueuedChatMessage,
+  started: number,
+): Promise<QueuedChatMessage> {
+  const base = {
+    messageId: item.messageId,
+    text: item.text,
+    ...(item.linkedContext ? { linkedContext: item.linkedContext } : {}),
+  };
+  if (item.kind !== 'media' || !item.files) {
+    await sendChatMessage(s, base);
+    return item;
+  }
+
+  let files = item.files;
+  setProgress(item.messageId, 0);
+  try {
+    const attachments = await uploadChatFiles(s, item.messageId, files, {
+      onProgress: (fraction) => setProgress(item.messageId, fraction),
+      onUploaded: async (fileId, url) => {
+        files = files.map((file) => (file.id === fileId ? { ...file, url } : file));
+        await mutate(
+          s,
+          (current) =>
+            current.map((queued) =>
+              queued.messageId === item.messageId ? { ...queued, files } : queued,
+            ),
+          started,
+        );
+      },
+    });
+    await sendChatMessage(s, { ...base, attachments });
+    return { ...item, files };
+  } finally {
+    setProgress(item.messageId, null);
+  }
 }
 
 async function isOffline(): Promise<boolean> {
@@ -244,8 +397,10 @@ async function isOffline(): Promise<boolean> {
   }
 }
 
-function backoff(attempts: number): number {
-  return Math.min(MAX_BACKOFF_MS, 1000 * 2 ** Math.max(0, Math.min(attempts - 1, 6)));
+/** Exponential backoff with jitter, so devices do not all retry at the same moment. */
+export function chatRetryDelay(attempts: number, random: number = Math.random()): number {
+  const ceiling = Math.min(MAX_BACKOFF_MS, 1000 * 2 ** Math.max(0, Math.min(attempts - 1, 6)));
+  return Math.round(ceiling / 2 + (ceiling / 2) * random);
 }
 
 function errorCode(error: unknown): string {
@@ -259,8 +414,19 @@ async function runFlush(s: ChatSession): Promise<ChatFlushResult> {
   const key = storageKey(s);
   const started = generation(key);
   const sentIds: string[] = [];
+  const sentMedia: QueuedChatMessage[] = [];
   const active = () => generation(key) === started && !suspended.has(key) && isChatSessionActive(s);
+  const result = await deliverAll(s, started, active, sentIds, sentMedia);
+  return sentMedia.length ? { ...result, sentMedia } : result;
+}
 
+async function deliverAll(
+  s: ChatSession,
+  started: number,
+  active: () => boolean,
+  sentIds: string[],
+  sentMedia: QueuedChatMessage[],
+): Promise<ChatFlushResult> {
   try {
     while (active()) {
       const messages = await readChatOutbox(s);
@@ -275,8 +441,9 @@ async function runFlush(s: ChatSession): Promise<ChatFlushResult> {
       if (await isOffline()) return { status: active() ? 'offline' : 'stopped', sentIds };
       if (!active()) break;
 
+      let sent: QueuedChatMessage;
       try {
-        await sendChatText(s, { messageId: item.messageId, text: item.text });
+        sent = await deliver(s, item, started);
       } catch (error) {
         if (!active()) return { status: 'stopped', sentIds };
 
@@ -307,8 +474,9 @@ async function runFlush(s: ChatSession): Promise<ChatFlushResult> {
         );
 
         if (retryable) {
-          return { status: 'retry', sentIds, retryAfterMs: backoff(attempts) };
+          return { status: 'retry', sentIds, retryAfterMs: chatRetryDelay(attempts) };
         }
+        logChatError('send', error);
         return { status: 'blocked', sentIds };
       }
 
@@ -320,6 +488,10 @@ async function runFlush(s: ChatSession): Promise<ChatFlushResult> {
         started,
       );
       sentIds.push(item.messageId);
+      if (item.kind === 'media') {
+        sentMedia.push(sent);
+        await deleteStagedChatFiles(item.messageId);
+      }
     }
   } catch (error) {
     if (!active()) return { status: 'stopped', sentIds };
@@ -335,6 +507,10 @@ async function runFlush(s: ChatSession): Promise<ChatFlushResult> {
  */
 export function flushChatOutbox(s: ChatSession): Promise<ChatFlushResult> {
   const key = storageKey(s);
+  // A cached session may queue messages but must be verified before any are sent.
+  if (isOfflineChatSession(s)) {
+    return Promise.resolve({ status: 'offline', sentIds: [] });
+  }
   if (suspended.has(key) || !isChatSessionActive(s)) {
     return Promise.resolve({ status: 'stopped', sentIds: [] });
   }
@@ -349,12 +525,14 @@ export function flushChatOutbox(s: ChatSession): Promise<ChatFlushResult> {
     let session = s;
     let result: ChatFlushResult = { status: 'idle', sentIds: [] };
     const sentIds: string[] = [];
+    const sentMedia: QueuedChatMessage[] = [];
 
     try {
       do {
         reruns.delete(key);
         result = await runFlush(session);
         sentIds.push(...result.sentIds);
+        sentMedia.push(...(result.sentMedia ?? []));
         const next = reruns.get(key);
         if (!next) break;
         // A new session may have started after the previous session was cleared.
@@ -371,7 +549,7 @@ export function flushChatOutbox(s: ChatSession): Promise<ChatFlushResult> {
       reruns.delete(key);
     }
 
-    return { ...result, sentIds };
+    return { ...result, sentIds, ...(sentMedia.length ? { sentMedia } : {}) };
   })();
 
   flushes.set(key, task);
@@ -387,9 +565,11 @@ export async function clearChatOutbox(s: ChatSession): Promise<void> {
   suspended.add(key);
   generations.set(key, generation(key) + 1);
   reruns.delete(key);
+  cancelChatUploads();
 
   await withStorageLock(async () => {
     await writeKey(key, []);
+    await pruneFiles();
   });
 }
 
@@ -407,8 +587,10 @@ export async function clearChatOutboxesForUser(uid: string): Promise<void> {
       suspended.add(key);
       generations.set(key, generation(key) + 1);
       reruns.delete(key);
+      if (flushes.has(key)) cancelChatUploads();
       await writeKey(key, []);
     }
+    await pruneFiles();
   });
 }
 
@@ -427,7 +609,9 @@ export async function purgeOtherChatOutboxes(current: ChatSession | null): Promi
       suspended.add(key);
       generations.set(key, generation(key) + 1);
       reruns.delete(key);
+      if (flushes.has(key)) cancelChatUploads();
       await writeKey(key, []);
     }
+    await pruneFiles();
   });
 }

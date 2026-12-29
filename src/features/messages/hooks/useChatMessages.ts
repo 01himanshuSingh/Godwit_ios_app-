@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import type { ChatMemory } from '@/features/messages/chatMemory';
 import { buildChatTimeline, mergeChatMessages } from '@/features/messages/data/mapChatMessage';
 import { useChat } from '@/features/messages/providers/ChatProvider';
 import {
@@ -9,7 +10,6 @@ import {
   loadOlderMessages,
   logChatError,
 } from '@/lib/firebase/chat/chatRepository';
-import { getChatInitials } from '@/lib/firebase/chat/chatSession';
 import type {
   ChatErrorKind,
   ChatMessage,
@@ -17,6 +17,7 @@ import type {
   ChatMessagePage,
   ChatSession,
 } from '@/lib/firebase/chat/chatTypes';
+import { localChatFileUri } from '@/lib/firebase/chat/chatUpload';
 
 type HistoryState = {
   session: ChatSession | null;
@@ -63,26 +64,45 @@ function initialState(session: ChatSession | null): HistoryState {
   };
 }
 
+function restoreState(session: ChatSession | null, memory: ChatMemory): HistoryState {
+  const saved = memory.getHistory(session);
+  return saved
+    ? { ...initialState(session), ...saved, loading: false, confirmed: true }
+    : initialState(session);
+}
+
 /** Live newest messages plus cursor-based history for the active Messages screen. */
 export function useChatMessages(session: ChatSession | null, active: boolean) {
-  const { outbox, recent, offline } = useChat();
-  const [state, setState] = useState<HistoryState>(() => initialState(session));
+  const { outbox, recent, offline, offlineSession, memory } = useChat();
+  const [state, setState] = useState<HistoryState>(() => restoreState(session, memory));
   const [revision, setRevision] = useState(0);
-  const stateRef = useRef<HistoryState>(initialState(session));
+  const stateRef = useRef<HistoryState>(state);
   const generationRef = useRef(0);
   const listeningRef = useRef(false);
 
-  const commit = useCallback((next: HistoryState) => {
-    stateRef.current = next;
-    setState(next);
-  }, []);
+  const commit = useCallback(
+    (next: HistoryState) => {
+      stateRef.current = next;
+      setState(next);
+      if (next.session && next.confirmed) {
+        memory.saveHistory({
+          session: next.session,
+          messages: next.messages,
+          cursor: next.cursor,
+          hasMore: next.hasMore,
+        });
+      }
+    },
+    [memory],
+  );
 
   useEffect(() => {
     const generation = ++generationRef.current;
     listeningRef.current = false;
 
-    if (!session || !active) return;
+    if (!session || !active || offlineSession) return;
 
+    // Retained history is merged only if the first live window overlaps it.
     let received = false;
     let unsubscribe: (() => void) | undefined;
     const isCurrent = () => generationRef.current === generation;
@@ -108,7 +128,9 @@ export function useChatMessages(session: ChatSession | null, active: boolean) {
           const previousIds = new Set(prev.messages.map((message) => message.messageId));
           const overlaps = page.messages.some((message) => previousIds.has(message.messageId));
 
-          if (!received || prev.session !== session || (!overlaps && page.hasMore)) {
+          const canMerge = prev.session === session && (received || (overlaps && prev.confirmed));
+
+          if (!canMerge || (!overlaps && page.hasMore)) {
             received = true;
             commit({
               session,
@@ -125,11 +147,13 @@ export function useChatMessages(session: ChatSession | null, active: boolean) {
             return;
           }
 
+          received = true;
+          const complete = !page.fromCache && !page.hasMore;
           commit({
             ...prev,
             messages: applyLivePage(prev.messages, page),
-            cursor: prev.cursor ?? page.nextCursor,
-            hasMore: prev.cursor ? prev.hasMore : page.hasMore,
+            cursor: complete ? page.nextCursor : (prev.cursor ?? page.nextCursor),
+            hasMore: complete ? false : prev.cursor ? prev.hasMore : page.hasMore,
             loading: false,
             error: null,
             errorKind: null,
@@ -140,13 +164,24 @@ export function useChatMessages(session: ChatSession | null, active: boolean) {
           if (!isCurrent()) return;
           listeningRef.current = false;
           logChatError('messages', error);
+          const kind = getChatErrorKind(error);
+          if (kind === 'permission' || kind === 'auth') {
+            memory.clearHistory();
+            commit({
+              ...initialState(session),
+              loading: false,
+              error: getChatErrorMessage(error),
+              errorKind: kind,
+            });
+            return;
+          }
           const prev = stateRef.current;
           commit({
             ...(prev.session === session ? prev : initialState(session)),
             loading: false,
             loadingOlder: false,
             error: getChatErrorMessage(error),
-            errorKind: getChatErrorKind(error),
+            errorKind: kind,
           });
         },
       );
@@ -170,7 +205,7 @@ export function useChatMessages(session: ChatSession | null, active: boolean) {
         stateRef.current = { ...stateRef.current, loadingOlder: false };
       }
     };
-  }, [session, active, revision, commit]);
+  }, [session, active, offlineSession, revision, commit, memory]);
 
   const loadMore = useCallback(async () => {
     const current = stateRef.current;
@@ -235,17 +270,17 @@ export function useChatMessages(session: ChatSession | null, active: boolean) {
       (message) => messages.length === 0 || message.localCreatedAtMs >= newestSaved - 60_000,
     );
 
-    const items = buildChatTimeline(
-      messages,
-      [...relevantSent, ...outbox],
-      session,
-      getChatInitials(session.clientName),
+    const items = buildChatTimeline(messages, [...relevantSent, ...outbox], (item, file) =>
+      queuedIds.has(item.messageId) ? localChatFileUri(item.messageId, file) : '',
     );
     const sentIds = new Set(relevantSent.map((message) => message.messageId));
     // The queue sends in order, so items behind a failed message are waiting, not sending.
     const waitingIds = new Set(
       outbox
-        .filter((message, index) => message.state === 'sending' && (offline || index > 0))
+        .filter(
+          (message, index) =>
+            message.state === 'sending' && (offline || offlineSession || index > 0),
+        )
         .map((message) => message.messageId),
     );
     return items.map((item) => {
@@ -255,12 +290,12 @@ export function useChatMessages(session: ChatSession | null, active: boolean) {
       }
       return item;
     });
-  }, [messages, offline, outbox, recent, session]);
+  }, [messages, offline, offlineSession, outbox, recent, session]);
 
   return {
     messages,
     timeline,
-    loading: current ? current.loading : Boolean(session),
+    loading: offlineSession ? false : current ? current.loading : Boolean(session),
     loadingOlder: current?.loadingOlder ?? false,
     hasMore: current?.hasMore ?? false,
     error: current?.error ?? null,

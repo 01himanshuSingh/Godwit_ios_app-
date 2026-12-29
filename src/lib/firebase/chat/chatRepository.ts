@@ -15,7 +15,9 @@ import {
 
 import {
   assertChatSession,
+  assertLocalChatSession,
   chatSessionKey,
+  clientRef,
   conversationRef,
   isChatSessionActive,
   messageRef,
@@ -24,9 +26,14 @@ import {
 import { getChatInitials } from '@/lib/firebase/chat/chatSession';
 import {
   CHAT_LATEST_PAGE_SIZE,
+  CHAT_MAX_ATTACHMENTS,
   CHAT_MAX_TEXT_LENGTH,
   CHAT_OLDER_PAGE_SIZE,
+  CHAT_UPLOAD_TYPES,
   ChatError,
+  chatUploadFolder,
+  isAskableChatDomain,
+  isChatUploadMimeType,
   type ChatAttachment,
   type ChatConversation,
   type ChatErrorKind,
@@ -35,13 +42,16 @@ import {
   type ChatMessage,
   type ChatMessageCursor,
   type ChatMessagePage,
+  type ChatMessageType,
   type ChatPriceRateCard,
   type ChatSession,
   type ChatTeamMember,
   type ChatTripDetailCard,
+  type OutgoingChatMessage,
   type OutgoingChatText,
 } from '@/lib/firebase/chat/chatTypes';
 import { db } from '@/lib/firebase/firestore';
+import { reportErrorCode } from '@/lib/monitoring';
 
 type Data = Record<string, unknown>;
 
@@ -54,6 +64,12 @@ function record(value: unknown): Data | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Data)
     : null;
+}
+
+/** Cards are chosen by content, so an empty object must not count as one. */
+function cardRecord(value: unknown): Data | null {
+  const data = record(value);
+  return data && Object.keys(data).length > 0 ? data : null;
 }
 
 function str(value: unknown): string {
@@ -184,9 +200,23 @@ function mapContext(value: unknown): ChatLinkedContext | null {
   };
 }
 
+/** Copy only the optional text fields that have a value. */
+function optionalText<K extends string>(
+  data: Data,
+  keys: readonly K[],
+): Partial<Record<K, string>> {
+  const result: Partial<Record<K, string>> = {};
+  for (const key of keys) {
+    const value = str(data[key]).trim();
+    if (value) result[key] = value;
+  }
+  return result;
+}
+
 function mapInvoice(value: unknown): ChatInvoiceDetailCard | null {
-  const data = record(value);
+  const data = cardRecord(value);
   if (!data) return null;
+  const billingKind = data.billingKind;
   return {
     invoiceNo: str(data.invoiceNo),
     title: str(data.title),
@@ -194,12 +224,22 @@ function mapInvoice(value: unknown): ChatInvoiceDetailCard | null {
     currency: str(data.currency),
     totalAmount: num(data.totalAmount),
     documentUrl: httpsUrl(data.documentUrl),
-    ...(str(data.eyebrow) ? { eyebrow: str(data.eyebrow) } : {}),
+    ...(billingKind === 'invoice' || billingKind === 'receipt' || billingKind === 'balance_due'
+      ? { billingKind }
+      : {}),
+    ...optionalText(data, [
+      'eyebrow',
+      'statusBadge',
+      'serviceDateLabel',
+      'issuedDateLabel',
+      'billingNotes',
+      'documentName',
+    ]),
   };
 }
 
 function mapTrip(value: unknown): ChatTripDetailCard | null {
-  const data = record(value);
+  const data = cardRecord(value);
   if (!data) return null;
   return {
     title: str(data.title),
@@ -211,12 +251,12 @@ function mapTrip(value: unknown): ChatTripDetailCard | null {
       return row ? [{ label: str(row.label), value: str(row.value) }] : [];
     }),
     voucherUrl: httpsUrl(data.voucherUrl),
-    ...(str(data.eyebrow) ? { eyebrow: str(data.eyebrow) } : {}),
+    ...optionalText(data, ['eyebrow', 'confirmationNo']),
   };
 }
 
 function mapPrice(value: unknown): ChatPriceRateCard | null {
-  const data = record(value);
+  const data = cardRecord(value);
   if (!data) return null;
   return {
     title: str(data.title),
@@ -257,8 +297,10 @@ function mapDocument(
   const data = snapshot.data({ serverTimestamps: 'estimate' }) as Data;
   if (data.visibility !== 'client' || !matchesScope(s, data)) return null;
 
-  const sender = record(data.sender);
-  if (!sender || (sender.kind !== 'client' && sender.kind !== 'godwit')) return null;
+  const sender = record(data.sender) ?? {};
+  const kind = sender.kind === 'client' ? 'client' : 'godwit';
+  // The CRM keeps the original content after a soft delete, so drop it here.
+  const isDeleted = Boolean(data.deletedAt);
 
   return {
     messageId: snapshot.id,
@@ -267,22 +309,23 @@ function mapDocument(
     adminId: s.adminId,
     clientId: s.clientId,
     sender: {
-      kind: sender.kind,
+      kind,
       ...(str(sender.staffId) ? { staffId: str(sender.staffId) } : {}),
       ...(str(sender.clientUserId) ? { clientUserId: str(sender.clientUserId) } : {}),
-      name: str(sender.name) || (sender.kind === 'client' ? s.clientName : 'Godwit'),
+      name: str(sender.name) || (kind === 'client' ? '' : 'Godwit'),
       ...(str(sender.title) ? { title: str(sender.title) } : {}),
       initials: str(sender.initials),
     },
     visibility: 'client',
     channel: str(data.channel),
     type: str(data.type),
-    text: str(data.text),
-    attachments: mapAttachments(data.attachments),
-    linkedContext: mapContext(data.linkedContext),
-    invoiceDetailCard: mapInvoice(data.invoiceDetailCard),
-    tripDetailCard: mapTrip(data.tripDetailCard),
-    priceRateCard: mapPrice(data.priceRateCard),
+    isDeleted,
+    text: isDeleted ? '' : str(data.text),
+    attachments: isDeleted ? [] : mapAttachments(data.attachments),
+    linkedContext: isDeleted ? null : mapContext(data.linkedContext),
+    invoiceDetailCard: isDeleted ? null : mapInvoice(data.invoiceDetailCard),
+    tripDetailCard: isDeleted ? null : mapTrip(data.tripDetailCard),
+    priceRateCard: isDeleted ? null : mapPrice(data.priceRateCard),
     createdAtMs: millis(data.createdAt),
     hasPendingWrites: snapshot.metadata.hasPendingWrites,
     cursor: createCursor(s, snapshot),
@@ -407,31 +450,122 @@ export function validateChatText(input: string): string {
   return text;
 }
 
-/** Generate once and reuse the same identifier for every retry. */
-export function createOutgoingChatText(s: ChatSession, input: string): OutgoingChatText {
-  assertChatSession(s);
-  const text = validateChatText(input);
+/** A caption is optional when files are attached. */
+function validateCaption(input: string): string {
+  return input.trim() ? validateChatText(input) : '';
+}
+
+function createMessageId(s: ChatSession): string {
   const random = Array.from(getRandomBytes(6), (byte) => byte.toString(16).padStart(2, '0')).join(
     '',
   );
+  return `app_${s.uid}_${Date.now()}_${random}`;
+}
+
+const CONTEXT_LIMIT = 200;
+
+function contextText(value: unknown): string {
+  return str(value).trim().slice(0, CONTEXT_LIMIT);
+}
+
+/** Validate a record the client wants to ask about. */
+export function validateChatContext(input: ChatLinkedContext): ChatLinkedContext {
+  const entityId = str(input?.entityId).trim();
+  const title = contextText(input?.title);
+  if (!isAskableChatDomain(input?.domain) || !entityId || entityId.length > 200 || !title) {
+    throw new ChatError('invalid-message', 'This record can’t be linked to a message.');
+  }
+  const subtitle = contextText(input.subtitle);
   return {
-    messageId: `app_${s.uid}_${Date.now()}_${random}`,
-    text,
+    domain: input.domain,
+    entityId,
+    referenceCode: contextText(input.referenceCode),
+    title,
+    ...(subtitle ? { subtitle } : {}),
   };
 }
 
+/** Generate once and reuse the same identifier for every retry. */
+export function createOutgoingChatText(
+  s: ChatSession,
+  input: string,
+  options: { linkedContext?: ChatLinkedContext | null; hasFiles?: boolean } = {},
+): OutgoingChatText {
+  assertLocalChatSession(s);
+  const text = options.hasFiles ? validateCaption(input) : validateChatText(input);
+  const linkedContext = options.linkedContext ? validateChatContext(options.linkedContext) : null;
+  return {
+    messageId: createMessageId(s),
+    text,
+    ...(linkedContext ? { linkedContext } : {}),
+  };
+}
+
+function outgoingAttachments(s: ChatSession, messageId: string, files: ChatAttachment[]) {
+  if (files.length > CHAT_MAX_ATTACHMENTS) {
+    throw new ChatError('invalid-file', `You can attach up to ${CHAT_MAX_ATTACHMENTS} files.`);
+  }
+  const prefix = `${chatUploadFolder(s)}/${messageId}_`;
+  return files.map((file) => {
+    const url = httpsUrl(file.url);
+    if (
+      !url ||
+      !file.storagePath.startsWith(prefix) ||
+      !isChatUploadMimeType(file.mimeType) ||
+      file.sizeBytes <= 0 ||
+      file.sizeBytes > CHAT_UPLOAD_TYPES[file.mimeType].maxBytes
+    ) {
+      throw new ChatError('invalid-file', 'This attachment could not be sent.');
+    }
+    return {
+      id: file.id,
+      domain: 'general',
+      linkedEntityId: null,
+      docKind: 'other',
+      name: file.name,
+      mimeType: file.mimeType,
+      sizeBytes: file.sizeBytes,
+      storagePath: file.storagePath,
+      url,
+      thumbnailUrl: null,
+    };
+  });
+}
+
+/** Same preview wording the CRM uses for its own media messages. */
+function previewText(text: string, files: readonly { name: string }[]): string {
+  if (!files.length) return text.slice(0, 160);
+  const label = files.length > 1 ? `${files.length} files` : files[0].name;
+  return `${label}${text ? `: ${text}` : ''}`.slice(0, 160);
+}
+
 /** Atomically create a message and update the existing conversation preview. */
-export async function sendChatText(s: ChatSession, outgoing: OutgoingChatText): Promise<string> {
+export async function sendChatMessage(
+  s: ChatSession,
+  outgoing: OutgoingChatMessage,
+): Promise<string> {
   assertChatSession(s);
-  const text = validateChatText(outgoing.text);
+  const attachments = outgoingAttachments(s, outgoing.messageId, outgoing.attachments ?? []);
+  const text = attachments.length
+    ? validateCaption(outgoing.text)
+    : validateChatText(outgoing.text);
+  const context = outgoing.linkedContext ? validateChatContext(outgoing.linkedContext) : null;
+  // Files keep the media type; the CRM shows the linked record on any client message.
+  const type: ChatMessageType = attachments.length
+    ? 'media'
+    : context && isAskableChatDomain(context.domain)
+      ? `${context.domain}_query`
+      : 'text';
   const conv = conversationRef(s);
   const msg = messageRef(s, outgoing.messageId);
+  const client = clientRef(s);
 
   await runTransaction(db, async (tx) => {
     assertChatSession(s);
 
     const sent = await tx.get(msg);
     const current = await tx.get(conv);
+    const clientSnap = await tx.get(client);
     assertChatSession(s);
 
     if (sent.exists()) {
@@ -461,6 +595,9 @@ export async function sendChatText(s: ChatSession, outgoing: OutgoingChatText): 
       }
     }
 
+    const clientData = (clientSnap.exists() ? record(clientSnap.data()) : null) ?? {};
+    // Stored exactly as is, because security rules compare it with the client record.
+    const name = str(clientData.name) || 'Client';
     const now = serverTimestamp();
 
     tx.set(msg, {
@@ -472,15 +609,26 @@ export async function sendChatText(s: ChatSession, outgoing: OutgoingChatText): 
       sender: {
         kind: 'client',
         clientUserId: s.uid,
-        name: s.clientName,
-        initials: getChatInitials(s.clientName),
+        name,
+        initials: getChatInitials(name),
       },
       visibility: 'client',
       channel: 'app',
-      type: 'text',
+      type,
       text,
-      attachments: [],
-      linkedContext: null,
+      attachments,
+      linkedContext: context
+        ? {
+            domain: context.domain,
+            entityId: context.entityId,
+            referenceCode: context.referenceCode || null,
+            serviceType: null,
+            title: context.title,
+            subtitle: context.subtitle || null,
+            statusBadge: null,
+            amountLabel: null,
+          }
+        : null,
       invoiceDetailCard: null,
       tripDetailCard: null,
       priceRateCard: null,
@@ -489,12 +637,12 @@ export async function sendChatText(s: ChatSession, outgoing: OutgoingChatText): 
 
     const preview = {
       lastMessageId: outgoing.messageId,
-      lastMessageText: text.slice(0, 160),
+      lastMessageText: previewText(text, attachments),
       lastMessageAt: now,
       lastMessageSenderKind: 'client',
-      lastMessageSenderName: s.clientName,
-      lastMessageKind: 'text',
-      lastMessageContextType: null,
+      lastMessageSenderName: name,
+      lastMessageKind: type,
+      lastMessageContextType: context?.domain ?? null,
       awaitingStaffReply: true,
       updatedAt: now,
     };
@@ -507,11 +655,12 @@ export async function sendChatText(s: ChatSession, outgoing: OutgoingChatText): 
         conversationId: s.clientId,
         adminId: s.adminId,
         clientId: s.clientId,
-        clientName: s.clientName,
+        clientName: name,
         status: 'pending',
-        primaryRmStaffId: null,
-        assignedStaffIds: [],
-        team: [],
+        // Copy the team the CRM already assigned; the client never chooses staff.
+        primaryRmStaffId: clientData.primaryRmStaffId ?? null,
+        assignedStaffIds: clientData.assignedStaffIds ?? [],
+        team: clientData.assignedTeam ?? [],
         unreadByClientCount: 0,
         unreadByStaffCount: 0,
         unreadByStaff: {},
@@ -525,6 +674,8 @@ export async function sendChatText(s: ChatSession, outgoing: OutgoingChatText): 
 
   return outgoing.messageId;
 }
+
+export const sendChatText = sendChatMessage;
 
 /** Call only when the client is viewing the latest messages. */
 export async function markChatConversationRead(s: ChatSession): Promise<void> {
@@ -554,6 +705,12 @@ export function isRetryableChatError(error: unknown): boolean {
   if (error instanceof ChatError) return false;
   const data = record(error);
   const code = str(data?.code).replace(/^firestore\//, '');
+  if (code === 'storage/retry-limit-exceeded' || code === 'storage/canceled') return true;
+  if (code === 'storage/unknown') {
+    // Status 0 means no response; 5xx and 429 are temporary server failures.
+    const status = num(data?.status) ?? 0;
+    return status <= 0 || status === 408 || status === 429 || status >= 500;
+  }
   if (
     [
       'unavailable',
@@ -598,8 +755,14 @@ export function getChatErrorMessage(error: unknown): string {
   if (code === 'permission-denied') {
     return 'You don’t have access to this conversation. Please sign in again or contact Godwit.';
   }
-  if (code === 'unauthenticated') {
+  if (code === 'unauthenticated' || code === 'storage/unauthenticated') {
     return 'Your session has expired. Please sign out and sign in again.';
+  }
+  if (code === 'storage/unauthorized') {
+    return 'You don’t have permission to send files. Please contact Godwit.';
+  }
+  if (code.startsWith('storage/') && !isRetryableChatError(error)) {
+    return 'Your files couldn’t be uploaded. Please try again.';
   }
   if (code === 'resource-exhausted' || code === 'internal' || code === 'failed-precondition') {
     return 'Messages are temporarily unavailable. Please try again shortly.';
@@ -610,10 +773,18 @@ export function getChatErrorMessage(error: unknown): string {
   return 'Something went wrong with Messages. Please try again.';
 }
 
-/** Log the real Firebase cause during development; users only see the friendly message. */
+/**
+ * Log the real Firebase cause during development and report only the code in production.
+ * Users only see the friendly message.
+ */
 export function logChatError(scope: string, error: unknown): void {
-  if (!__DEV__) return;
   const code = str(record(error)?.code) || 'unknown';
-  const message = error instanceof Error ? error.message : String(error);
-  console.warn(`[chat:${scope}] ${code}: ${message}`);
+  if (__DEV__) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(`[chat:${scope}] ${code}: ${message}`);
+    return;
+  }
+  // Losing connectivity and switching accounts are expected.
+  if (getChatErrorKind(error) === 'offline' || code === 'session-changed') return;
+  reportErrorCode(`chat:${scope}`, code);
 }

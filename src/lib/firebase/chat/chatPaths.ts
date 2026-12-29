@@ -6,6 +6,8 @@ import { db } from '@/lib/firebase/firestore';
 import { getActiveClientProfileSync } from '@/lib/session/activeClientProfile';
 
 const verifiedSessions = new WeakSet<object>();
+/** Restored from the device cache while offline. Allowed to use the local outbox only. */
+const offlineSessions = new WeakSet<object>();
 
 export function isValidChatPathSegment(value: string): boolean {
   return (
@@ -32,21 +34,36 @@ export function isSameChatSession(a: ChatSession | null, b: ChatSession | null):
   return a.uid === b.uid && a.adminId === b.adminId && a.clientId === b.clientId;
 }
 
-/** Called only after the session has been resolved from app_users/{uid}. */
-export function registerVerifiedChatSession(input: ChatSession): ChatSession {
+function freezeSession(input: ChatSession): ChatSession {
   assertPathSegment(input.uid);
   assertPathSegment(input.adminId);
   assertPathSegment(input.clientId);
-  const session = Object.freeze({ ...input });
+  return Object.freeze({ uid: input.uid, adminId: input.adminId, clientId: input.clientId });
+}
+
+/** Called only after the session has been resolved from app_users/{uid}. */
+export function registerVerifiedChatSession(input: ChatSession): ChatSession {
+  const session = freezeSession(input);
   verifiedSessions.add(session);
   return session;
 }
 
-export function revokeChatSession(s: ChatSession): void {
-  verifiedSessions.delete(s);
+export function registerOfflineChatSession(input: ChatSession): ChatSession {
+  const session = freezeSession(input);
+  offlineSessions.add(session);
+  return session;
 }
 
-export function assertChatSession(s: ChatSession): void {
+export function isOfflineChatSession(s: ChatSession | null): boolean {
+  return Boolean(s && offlineSessions.has(s));
+}
+
+export function revokeChatSession(s: ChatSession): void {
+  verifiedSessions.delete(s);
+  offlineSessions.delete(s);
+}
+
+function assertMatches(s: ChatSession, registered: boolean): void {
   const user = getFirebaseAuth().currentUser;
   if (!user) {
     throw new ChatError('signed-out', 'Please sign in to use Messages.');
@@ -54,7 +71,7 @@ export function assertChatSession(s: ChatSession): void {
 
   const profile = getActiveClientProfileSync();
   if (
-    !verifiedSessions.has(s) ||
+    !registered ||
     user.uid !== s.uid ||
     !profile ||
     profile.adminId !== s.adminId ||
@@ -64,9 +81,28 @@ export function assertChatSession(s: ChatSession): void {
   }
 }
 
+/** Required for every Firestore operation. */
+export function assertChatSession(s: ChatSession): void {
+  assertMatches(s, verifiedSessions.has(s));
+}
+
+/** Required for local outbox access. */
+export function assertLocalChatSession(s: ChatSession): void {
+  assertMatches(s, verifiedSessions.has(s) || offlineSessions.has(s));
+}
+
 export function isChatSessionActive(s: ChatSession): boolean {
   try {
     assertChatSession(s);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isLocalChatSessionActive(s: ChatSession): boolean {
+  try {
+    assertLocalChatSession(s);
     return true;
   } catch {
     return false;

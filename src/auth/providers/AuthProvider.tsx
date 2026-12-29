@@ -1,5 +1,7 @@
+import NetInfo from '@react-native-community/netinfo';
 import type { ReactNode } from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { useMagicLinkHandler } from '@/auth/hooks/useMagicLinkHandler';
 import {
@@ -28,9 +30,12 @@ import {
   signOutFirebaseUser,
   subscribeFirebaseAuthState,
 } from '@/lib/firebase/firebaseAuth';
+import { isFirebaseNetworkError } from '@/lib/firebase/networkError';
 import {
   clearActiveClientProfile,
+  getActiveClientProfileSync,
   hydrateActiveClientProfile,
+  setActiveClientProfile,
 } from '@/lib/session/activeClientProfile';
 import { clearStoredSession, getStoredSession, type AuthSession } from '@/lib/session/bffSession';
 
@@ -80,6 +85,28 @@ type AuthProviderProps = {
   children: ReactNode;
 };
 
+const REVALIDATE_RETRY_MS = 15_000;
+
+/** The session saved by an earlier successful check for this same Firebase user. */
+async function getRestorableSession(uid: string): Promise<AuthSession | null> {
+  try {
+    const stored = await getStoredSession();
+    const profile = getActiveClientProfileSync();
+    if (
+      stored &&
+      profile &&
+      stored.accessToken === `firebase-auth:${uid}` &&
+      stored.clientId === profile.clientId &&
+      getFirebaseAuth().currentUser?.uid === uid
+    ) {
+      return stored;
+    }
+  } catch {
+    // Fall through to the normal signed-out path.
+  }
+  return null;
+}
+
 export function AuthProvider({ children }: AuthProviderProps) {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -87,11 +114,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [pendingMagicLinkEmail, setPendingMagicLinkEmail] = useState<string | null>(null);
   const [pendingSignupUser, setPendingSignupUser] = useState<PendingSignupUser | null>(null);
   const [magicLinkError, setMagicLinkError] = useState<string | null>(null);
+  /** UID of a session restored offline that still needs an online access check. */
+  const [unverifiedUid, setUnverifiedUid] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
 
     const unsubscribe = subscribeFirebaseAuthState((user) => {
+      setUnverifiedUid(null);
       void (async () => {
         try {
           await hydrateActiveClientProfile();
@@ -149,6 +179,19 @@ export function AuthProvider({ children }: AuthProviderProps) {
                 setMagicLinkError(null);
               }
             } catch (error) {
+              // Losing the network at startup must not sign the client out.
+              const restored = isFirebaseNetworkError(error)
+                ? await getRestorableSession(user.uid)
+                : null;
+              if (restored) {
+                if (!cancelled) {
+                  setSession(restored);
+                  setUnverifiedUid(user.uid);
+                  setPendingSignupUser(null);
+                  setMagicLinkError(null);
+                }
+                return;
+              }
               await clearStoredSession();
               await clearActiveClientProfile();
               if (!cancelled) {
@@ -181,7 +224,74 @@ export function AuthProvider({ children }: AuthProviderProps) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!unverifiedUid) return;
+    let cancelled = false;
+    let checking = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const revalidate = async () => {
+      if (cancelled || checking) return;
+      const user = getFirebaseAuth().currentUser;
+      if (!user || user.uid !== unverifiedUid) return;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      checking = true;
+      const before = getActiveClientProfileSync();
+
+      try {
+        const result = await establishClientSessionFromUser(user);
+        if (cancelled || getFirebaseAuth().currentUser?.uid !== unverifiedUid) return;
+        const after = getActiveClientProfileSync();
+        // Keep the name already shown while offline.
+        if (
+          before?.name &&
+          after &&
+          !after.name &&
+          after.clientId === before.clientId &&
+          after.adminId === before.adminId
+        ) {
+          await setActiveClientProfile({ ...after, name: before.name });
+        }
+        if (cancelled) return;
+        setSession((prev) =>
+          prev && prev.clientId === result.session.clientId ? prev : result.session,
+        );
+        setUnverifiedUid(null);
+      } catch (error) {
+        if (cancelled) return;
+        if (isFirebaseNetworkError(error)) {
+          timer = setTimeout(() => void revalidate(), REVALIDATE_RETRY_MS);
+          return;
+        }
+        setUnverifiedUid(null);
+        await clearStoredSession();
+        await clearActiveClientProfile();
+        setSession(null);
+        setPendingSignupUser(null);
+        setMagicLinkError(error instanceof Error ? error.message : String(error));
+      } finally {
+        checking = false;
+      }
+    };
+
+    const unsubscribe = NetInfo.addEventListener((state) => {
+      if (state.isConnected !== false && state.isInternetReachable !== false) void revalidate();
+    });
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void revalidate();
+    });
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      unsubscribe();
+      appState.remove();
+    };
+  }, [unverifiedUid]);
+
   const handleDeepLinkSuccess = useCallback(() => {
+    setUnverifiedUid(null);
     void getStoredSession().then((next) => {
       setSession(next);
       setPendingSignupUser(null);
@@ -339,6 +449,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const signOut = useCallback(async () => {
     const proceed = await prepareChatSignOut();
     if (!proceed) return;
+    setUnverifiedUid(null);
     try {
       await signOutFirebaseUser();
     } catch {

@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useHomeTabBarVisibility } from '@/features/home/tabBar/HomeTabBarVisibility';
 import type { MainTabKey } from '@/features/home/tabBar/mainTabSelection';
-import { useChat } from '@/features/messages/providers/ChatProvider';
+import { useChatUnread } from '@/features/messages/providers/ChatProvider';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -96,7 +96,7 @@ function SideTab({
 }) {
   const isActive = tab.key === activeTab;
   const tint = isActive ? colors.forest : colors.muted;
-  const { unread } = useChat();
+  const unread = useChatUnread();
   const badgeCount = tab.key === 'messages' ? unread : 0;
 
   return (

@@ -1,6 +1,8 @@
 import Feather from '@expo/vector-icons/Feather';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { AskGodwitButton } from '@/features/messages/components/AskGodwitButton';
+import { getSubmittedEnquiry } from '@/features/requests/data/lastSubmittedEnquiry';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -15,6 +17,7 @@ export function RequestSuccessView({
   onViewRequest,
   onNewRequest,
 }: RequestSuccessViewProps) {
+  const enquiry = getSubmittedEnquiry(referenceId);
   return (
     <View style={styles.root}>
       <View style={styles.iconCircle}>
@@ -27,6 +30,19 @@ export function RequestSuccessView({
       <Pressable style={styles.primary} onPress={onViewRequest}>
         <Text style={styles.primaryLabel}>View Request</Text>
       </Pressable>
+      {enquiry ? (
+        <AskGodwitButton
+          adminId={enquiry.adminId}
+          clientId={enquiry.clientId}
+          context={{
+            domain: 'enquiry',
+            entityId: enquiry.enquiryId,
+            referenceCode: '',
+            title: enquiry.title,
+            subtitle: enquiry.subtitle,
+          }}
+        />
+      ) : null}
       <Pressable style={styles.secondary} onPress={onNewRequest}>
         <Text style={styles.secondaryLabel}>New Request</Text>
       </Pressable>

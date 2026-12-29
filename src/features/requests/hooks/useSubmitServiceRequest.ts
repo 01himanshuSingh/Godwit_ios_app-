@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 
+import { rememberSubmittedEnquiry } from '@/features/requests/data/lastSubmittedEnquiry';
 import { GodwitAlert as Alert } from '@/ui/feedback/feedbackStore';
 
 import type { AppRequest, AppServiceCategory } from '@/lib/firebase/enquiries';
@@ -78,7 +79,7 @@ export function useSubmitServiceRequest(): {
       inFlightRef.current = true;
       setSubmitting(true);
       try {
-        await submitServiceRequestToCrmEnquiry(
+        const sent = await submitServiceRequestToCrmEnquiry(
           { adminId, clientId, clientName },
           {
             ...request,
@@ -89,6 +90,17 @@ export function useSubmitServiceRequest(): {
           },
           appRequestId,
         );
+        rememberSubmittedEnquiry({
+          enquiryId: sent.enquiryId,
+          adminId,
+          clientId,
+          title: main,
+          subtitle:
+            [sent.serviceName, request.when]
+              .map((part) => part?.trim())
+              .filter(Boolean)
+              .join(' · ') || undefined,
+        });
         if (!options?.suppressSuccessAlert) {
           Alert.alert('Request sent', 'Your Godwit team can see this on the client Enquiries tab.');
         }

@@ -7,7 +7,7 @@
 | Date       | 29 December 2026                                                                            |
 | Supersedes | Production Chat Module and Workflow v2.0 (28 December 2026)                                 |
 | Basis      | Godwit Mobile Chat Architecture v3.0, corrected against staging data and deployed functions |
-| Status     | Live text chat is built. Remaining app changes are listed in section 10.                    |
+| Status     | App work for releases 1 and 2 and Ask Godwit is built. External work is in section 12.2.    |
 | Staging    | `debug-godwit-3bd83`                                                                        |
 | Production | `godwittravel-ec131`                                                                        |
 
@@ -162,17 +162,19 @@ Treat every field as optional when reading. Some existing conversations have no 
 
 ### 4.2 Message fields written by the app
 
-| Field                                                                   | Value                                                   |
-| ----------------------------------------------------------------------- | ------------------------------------------------------- |
-| `messageId`, `clientGeneratedId`                                        | Generated once; equals the document ID                  |
-| `conversationId`, `adminId`, `clientId`                                 | From the session                                        |
-| `sender`                                                                | `{ kind: 'client', clientUserId: uid, name, initials }` |
-| `visibility`                                                            | `'client'`                                              |
-| `channel`, `type`                                                       | `'app'`, `'text'`                                       |
-| `text`                                                                  | Trimmed, 1 to 8,000 characters                          |
-| `attachments`                                                           | `[]`                                                    |
-| `linkedContext`, `invoiceDetailCard`, `tripDetailCard`, `priceRateCard` | `null`                                                  |
-| `createdAt`                                                             | `serverTimestamp()`                                     |
+| Field                                                  | Value                                                                             |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| `messageId`, `clientGeneratedId`                       | Generated once; equals the document ID                                            |
+| `conversationId`, `adminId`, `clientId`                | From the session                                                                  |
+| `sender`                                               | `{ kind: 'client', clientUserId: uid, name, initials }`                           |
+| `visibility`                                           | `'client'`                                                                        |
+| `channel`                                              | `'app'`                                                                           |
+| `type`                                                 | `'media'` with files, else `'<domain>_query'` with a linked record, else `'text'` |
+| `text`                                                 | Trimmed, 1 to 8,000 characters; may be empty for media                            |
+| `attachments`                                          | `[]`, or up to 5 uploaded files (section 6.4)                                     |
+| `linkedContext`                                        | `null`, or the record chosen with Ask Godwit                                      |
+| `invoiceDetailCard`, `tripDetailCard`, `priceRateCard` | `null`                                                                            |
+| `createdAt`                                            | `serverTimestamp()`                                                               |
 
 `name` is the exact value of `clients/{clientId}.name`, or `'Client'` if that value is missing or empty. The app does not write `deletedAt` or `deletedByStaffId`; a missing `deletedAt` means the message is not deleted.
 
@@ -284,7 +286,9 @@ These functions are deployed on staging in `asia-south2`. Their source is not in
 5. Accept only `type == 'client_message'` with matching `adminId` and `clientId`, then call `requestMainTab('messages')`. Hold the tap until the session is ready, and deduplicate by the FCM message ID.
 6. Show no banner while the chat is open.
 
-This needs `@react-native-firebase/app`, `@react-native-firebase/messaging`, and a development or EAS build.
+This needs `@react-native-firebase/app`, `@react-native-firebase/messaging`, and a development or EAS build. Version 26 is used because version 27 does not support the app's static iOS frameworks.
+
+Put `GoogleService-Info.plist` and `google-services.json` in `firebase/<APP_ENV>/` or the repo root, or supply them through the `GOOGLE_SERVICES_PLIST` and `GOOGLE_SERVICES_JSON` EAS file variables. iOS also needs an APNs key in Firebase. Without these files, and in Expo Go, the app runs with push turned off.
 
 ### 6.6 Logout or account switch
 
@@ -296,7 +300,13 @@ This needs `@react-native-firebase/app`, `@react-native-firebase/messaging`, and
 
 ### 6.7 Ask Godwit (later)
 
-Open the same conversation with a removable context chip. The message carries `linkedContext` and the matching `enquiry_query`, `sale_query`, or `invoice_query` type, and the preview carries `lastMessageContextType`. Extend the rules first.
+Open the same conversation with a removable context chip. The message carries `linkedContext` and the matching `enquiry_query`, `sale_query`, or `invoice_query` type, and the preview carries `lastMessageContextType`. The chip applies to the next message only. With files attached, the type stays `media` and `linkedContext` is kept.
+
+| Entry point               | `domain`  | `entityId`               |
+| ------------------------- | --------- | ------------------------ |
+| Trip detail               | `sale`    | `saleId`                 |
+| Invoice detail            | `invoice` | `invoiceId`, or `saleId` |
+| Request sent confirmation | `enquiry` | `enquiryId`              |
 
 ---
 
@@ -453,7 +463,9 @@ match /admins/{adminId}/conversations/{clientId} {
       && d.lastMessageSenderKind == 'client'
       && d.lastMessageSenderName == clientName()
       && d.lastMessageText is string && d.lastMessageText.size() <= 160
-      && d.lastMessageKind == 'text' && d.lastMessageContextType == null
+      && d.lastMessageKind == getAfter(p).data.type
+      && d.lastMessageContextType == (getAfter(p).data.linkedContext == null
+           ? null : getAfter(p).data.linkedContext.domain)
       && d.lastMessageAt == request.time && d.updatedAt == request.time
       && d.awaitingStaffReply == true;
   }
@@ -494,6 +506,44 @@ match /admins/{adminId}/conversations/{clientId} {
      && writesOwnNewMessage()));
 
   match /messages/{messageId} {
+    function optText(v) { return v == null || (v is string && v.size() <= 200); }
+    function validContext(c) {
+      return c == null || (c is map
+        && c.keys().hasOnly(['domain', 'entityId', 'referenceCode', 'serviceType',
+             'title', 'subtitle', 'statusBadge', 'amountLabel'])
+        && c.domain in ['enquiry', 'sale', 'invoice']
+        && c.entityId is string && c.entityId.size() > 0 && c.entityId.size() <= 200
+        && c.title is string && c.title.size() > 0 && c.title.size() <= 200
+        && optText(c.referenceCode) && optText(c.subtitle)
+        && c.serviceType == null && c.statusBadge == null && c.amountLabel == null);
+    }
+    function validFile(a) {
+      let prefix = 'chat-media/' + adminId + '/' + clientId + '/general/client-uploads/' + messageId + '_';
+      return a.keys().hasOnly(['id', 'domain', 'linkedEntityId', 'docKind', 'name',
+             'mimeType', 'sizeBytes', 'storagePath', 'url', 'thumbnailUrl'])
+        && a.domain == 'general' && a.linkedEntityId == null && a.docKind == 'other'
+        && a.thumbnailUrl == null
+        && a.name is string && a.name.size() <= 120
+        && a.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+        && a.sizeBytes is number && a.sizeBytes > 0 && a.sizeBytes <= 20 * 1024 * 1024
+        && a.storagePath is string && a.storagePath[0:prefix.size()] == prefix
+        && a.url is string
+        && a.url.matches('https://firebasestorage[.]googleapis[.]com/v0/b/[^/]+/o/chat-media%2F'
+             + adminId + '%2F' + clientId + '%2Fgeneral%2Fclient-uploads%2F.*');
+    }
+    function validFiles(f) {
+      return f.size() >= 1 && f.size() <= 5 && validFile(f[0])
+        && (f.size() < 2 || validFile(f[1])) && (f.size() < 3 || validFile(f[2]))
+        && (f.size() < 4 || validFile(f[3])) && (f.size() < 5 || validFile(f[4]));
+    }
+    function validContent(d) {
+      return d.text is string && d.text.size() <= 8000
+        && d.attachments is list && validContext(d.linkedContext)
+        && ((d.type == 'media' && validFiles(d.attachments))
+          || (d.attachments.size() == 0 && d.text.size() > 0
+            && d.type == (d.linkedContext == null ? 'text' : d.linkedContext.domain + '_query')));
+    }
+
     allow get: if isChatClient(adminId, clientId)
       && (resource == null || resource.data.visibility == 'client');
     allow list: if isChatClient(adminId, clientId)
@@ -517,12 +567,7 @@ match /admins/{adminId}/conversations/{clientId} {
       && request.resource.data.sender.initials.size() <= 2
       && request.resource.data.visibility == 'client'
       && request.resource.data.channel == 'app'
-      && request.resource.data.type == 'text'
-      && request.resource.data.text is string
-      && request.resource.data.text.size() > 0
-      && request.resource.data.text.size() <= 8000
-      && request.resource.data.attachments == []
-      && request.resource.data.linkedContext == null
+      && validContent(request.resource.data)
       && request.resource.data.invoiceDetailCard == null
       && request.resource.data.tripDetailCard == null
       && request.resource.data.priceRateCard == null
@@ -538,6 +583,8 @@ match /admins/{adminId}/conversations/{clientId} {
   }
 }
 ```
+
+Test the media rule with five files in the Emulator, because Firestore limits how many expressions one request may evaluate. Pin the bucket name in `validFile` before deploying.
 
 In the merged rules, staff keep access to `chatLog` and need a narrow update rule that allows only the soft delete.
 
@@ -633,6 +680,8 @@ Session resolution and watching, live messages, pagination, idempotent sending, 
 
 ### 10.3 Later releases
 
+The app code for these steps is in place. Verify each one on a device build.
+
 | Step | Work                                                            | Done when                                                 |
 | ---- | --------------------------------------------------------------- | --------------------------------------------------------- |
 | 11   | Richer cards and `expo-image` thumbnails                        | Every CRM card type renders on staging                    |
@@ -685,14 +734,16 @@ Session resolution and watching, live messages, pagination, idempotent sending, 
 
 ### 12.2 Dependencies outside the app
 
-| Owner   | Needed                                                                                                     | Before    |
-| ------- | ---------------------------------------------------------------------------------------------------------- | --------- |
-| Backend | Deploy full security rules and the index; confirm the functions exist in production                        | Release 1 |
-| CRM     | Stop writing internal notes into the shared preview and clean old previews                                 | Release 1 |
-| CRM     | Load the newest messages. Current listeners load the oldest 50 or 300.                                     | Release 1 |
-| CRM     | Name an owner for conversations from clients with no assigned team. Only the admin "All" inbox shows them. | Release 1 |
-| CRM     | Clear content when deleting a message                                                                      | Release 1 |
-| Backend | Recover the function source. Optionally record processed events and ignore stale preview updates.          | Release 1 |
-| Backend | Replace message text in client pushes with generic text                                                    | Release 2 |
-| Backend | Extend Firestore rules for `media` messages and remove abandoned uploads                                   | Release 2 |
-| Backend | Support several devices per client, if required                                                            | Later     |
+| Owner   | Needed                                                                                                      | Before    |
+| ------- | ----------------------------------------------------------------------------------------------------------- | --------- |
+| Backend | Deploy full security rules and the index; confirm the functions exist in production                         | Release 1 |
+| CRM     | Stop writing internal notes into the shared preview and clean old previews                                  | Release 1 |
+| CRM     | Load the newest messages. Current listeners load the oldest 50 or 300.                                      | Release 1 |
+| CRM     | Name an owner for conversations from clients with no assigned team. Only the admin "All" inbox shows them.  | Release 1 |
+| CRM     | Clear content when deleting a message                                                                       | Release 1 |
+| Backend | Recover the function source. Optionally record processed events and ignore stale preview updates.           | Release 1 |
+| Backend | Replace message text in client pushes with generic text                                                     | Release 2 |
+| Backend | Deploy the section 8 rules for `media` and linked messages, and remove abandoned uploads                    | Release 2 |
+| Backend | Keep the media preview in `onClientMessage`; it currently blanks `lastMessageText` when there is no caption | Release 2 |
+| Backend | Register the iOS and Android apps in Firebase and add an APNs key                                           | Release 2 |
+| Backend | Support several devices per client, if required                                                             | Later     |

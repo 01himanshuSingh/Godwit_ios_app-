@@ -1,12 +1,21 @@
-import { format, isSameYear, isToday, isYesterday } from 'date-fns';
+import { format, isSameYear, isToday, isValid, isYesterday, parseISO } from 'date-fns';
 
 import type { QueuedChatMessage } from '@/features/messages/outbox';
 import type {
+  MessageAttachment,
   MessageCardRow,
   MessageStructuredCardData,
   MessageThreadItemData,
 } from '@/features/messages/schemas/messageTypes';
-import type { ChatMessage, ChatSession } from '@/lib/firebase/chat/chatTypes';
+import type {
+  ChatAttachment,
+  ChatBillingKind,
+  ChatLinkedContext,
+  ChatMessage,
+  ChatUploadFile,
+} from '@/lib/firebase/chat/chatTypes';
+
+export const CHAT_FALLBACK_TEXT = 'Godwit shared an update.';
 
 function formatAmount(amount: number | null, currency: string): string {
   if (amount === null) return '';
@@ -35,33 +44,114 @@ function rows(values: (MessageCardRow | null)[]): MessageCardRow[] {
   });
 }
 
+/** The CRM usually stores readable text; tidy up raw ISO dates. */
+function readableDate(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}(T.*)?$/.test(value)) return value;
+  const date = parseISO(value);
+  return isValid(date) ? format(date, 'd MMM yyyy') : value;
+}
+
+function joinParts(parts: (string | undefined)[]): string {
+  return Array.from(new Set(parts.map((part) => part?.trim()).filter(Boolean))).join(' · ');
+}
+
+function optional<K extends string>(key: K, value: string | undefined): Partial<Record<K, string>> {
+  return value ? ({ [key]: value } as Record<K, string>) : {};
+}
+
+const BILLING: Record<
+  ChatBillingKind,
+  { eyebrow: string; title: string; party: string; total: string; action: string }
+> = {
+  invoice: {
+    eyebrow: 'Invoice Details',
+    title: 'Invoice',
+    party: 'Billed To',
+    total: 'Total',
+    action: 'View Invoice',
+  },
+  receipt: {
+    eyebrow: 'Payment Receipt',
+    title: 'Receipt',
+    party: 'Received From',
+    total: 'Amount Paid',
+    action: 'View Receipt',
+  },
+  balance_due: {
+    eyebrow: 'Balance Due',
+    title: 'Balance Due',
+    party: 'Billed To',
+    total: 'Amount Due',
+    action: 'View Document',
+  },
+};
+
+/** Cards are selected by the content present, in this order. */
 function mapCard(message: ChatMessage): MessageStructuredCardData | undefined {
-  if (message.type === 'invoice_detail' && message.invoiceDetailCard) {
+  if (message.invoiceDetailCard) {
     const card = message.invoiceDetailCard;
+    const labels = BILLING[card.billingKind ?? 'invoice'];
+    const title = card.title || card.invoiceNo || labels.title;
+    const total = formatAmount(card.totalAmount, card.currency);
     return {
       kind: 'invoice',
-      eyebrow: card.eyebrow || 'Invoice Details',
-      title: card.title || card.invoiceNo || 'Invoice',
-      ...(card.invoiceNo ? { subtitle: card.invoiceNo } : {}),
-      rows: rows([
-        { label: 'Billed To', value: card.billedToLabel },
-        { label: 'Total', value: formatAmount(card.totalAmount, card.currency) },
-      ]),
-      actionLabel: card.documentUrl ? 'View Document' : '',
-      ...(card.documentUrl ? { actionUrl: card.documentUrl } : {}),
+      eyebrow: card.eyebrow || labels.eyebrow,
+      ...optional('badge', card.statusBadge),
+      title,
+      ...optional('subtitle', card.invoiceNo !== title ? card.invoiceNo : ''),
+      ...optional(
+        'dates',
+        joinParts([card.serviceDateLabel, card.issuedDateLabel].map((d) => d && readableDate(d))),
+      ),
+      rows: rows([{ label: labels.party, value: card.billedToLabel }]),
+      ...(total ? { total: { label: labels.total, value: total } } : {}),
+      ...optional('notes', card.billingNotes),
+      actionLabel: card.documentUrl ? (card.billingKind ? labels.action : 'View Document') : '',
+      ...(card.documentUrl
+        ? { actionUrl: card.documentUrl, ...optional('actionDetail', card.documentName) }
+        : {}),
     };
   }
 
-  if (message.type === 'trip_detail' && message.tripDetailCard) {
+  if (message.priceRateCard) {
+    const card = message.priceRateCard;
+    const title = card.title || card.serviceType || 'Quote';
+    const eyebrow = card.eyebrow || 'Price Quote';
+    const serviceShown = `${title} ${eyebrow}`
+      .toLowerCase()
+      .includes(card.serviceType.toLowerCase());
+    return {
+      kind: 'quote',
+      eyebrow,
+      title,
+      ...optional('subtitle', joinParts([serviceShown ? '' : card.serviceType, card.datesLabel])),
+      rows: [],
+      options: card.rateOptions.map((option, index) => ({
+        id: `${option.optionId}-${index}`,
+        name: option.name || `Option ${index + 1}`,
+        price: option.rateLabel || formatAmount(option.totalAmount, card.currency),
+        ...optional('details', option.inclusions?.trim()),
+      })),
+      ...optional('footnote', card.validUntil && `Valid until ${readableDate(card.validUntil)}`),
+      actionLabel: '',
+    };
+  }
+
+  if (message.tripDetailCard) {
     const card = message.tripDetailCard;
+    // The CRM often repeats these values inside highlights.
+    const shown = new Set(card.highlights.map((row) => row.value.trim().toLowerCase()));
+    const extra = (label: string, value: string | undefined): MessageCardRow | null =>
+      value && !shown.has(value.trim().toLowerCase()) ? { label, value } : null;
     return {
       kind: 'trip',
       eyebrow: card.eyebrow || 'Trip Details',
+      ...optional('badge', card.status),
       title: card.title || card.serviceType || 'Trip',
-      ...(card.datesLabel ? { subtitle: card.datesLabel } : {}),
+      ...optional('subtitle', card.datesLabel),
       rows: rows([
-        { label: 'Service', value: card.serviceType },
-        { label: 'Status', value: card.status },
+        extra('Service', card.serviceType),
+        extra('Confirmation', card.confirmationNo),
         ...card.highlights,
       ]),
       actionLabel: card.voucherUrl ? 'View Voucher' : '',
@@ -69,25 +159,43 @@ function mapCard(message: ChatMessage): MessageStructuredCardData | undefined {
     };
   }
 
-  if (message.type === 'price_rate' && message.priceRateCard) {
-    const card = message.priceRateCard;
-    return {
-      kind: 'quote',
-      eyebrow: card.eyebrow || 'Price Quote',
-      title: card.title || card.serviceType || 'Quote',
-      ...(card.datesLabel ? { subtitle: card.datesLabel } : {}),
-      rows: rows([
-        ...card.rateOptions.map((option) => ({
-          label: option.name || 'Option',
-          value: option.rateLabel || formatAmount(option.totalAmount, card.currency),
-        })),
-        card.validUntil ? { label: 'Valid Until', value: card.validUntil } : null,
-      ]),
-      actionLabel: '',
-    };
-  }
-
   return undefined;
+}
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function isImage(file: ChatAttachment): boolean {
+  const mime = file.mimeType.toLowerCase();
+  if (mime.startsWith('image/')) return mime !== 'image/svg+xml';
+  return (
+    mime === 'application/octet-stream' &&
+    /\.(jpe?g|png|webp|gif|heic)$/i.test(file.url.split('?')[0] || file.name)
+  );
+}
+
+function mapAttachment(file: ChatAttachment, pending = false): MessageAttachment {
+  const previewUri = file.thumbnailUrl || (isImage(file) ? file.url : '');
+  return {
+    ...file,
+    ...optional('previewUri', previewUri),
+    ...optional('sizeLabel', formatFileSize(file.sizeBytes)),
+    ...(pending ? { pending: true } : {}),
+  };
+}
+
+export const CHAT_CONTEXT_LABELS: Record<ChatLinkedContext['domain'], string> = {
+  enquiry: 'Enquiry',
+  sale: 'Trip',
+  invoice: 'Invoice',
+  ledger: 'Payment',
+};
+
+export function formatChatContext(context: ChatLinkedContext): string {
+  return joinParts([context.referenceCode, context.title]);
 }
 
 export function formatChatDateLabel(timestampMs: number): string {
@@ -111,63 +219,75 @@ function timeFields(timestampMs: number | null) {
 export function mapChatMessage(message: ChatMessage): MessageThreadItemData | null {
   if (message.visibility !== 'client') return null;
 
-  const card = mapCard(message);
-  let text = message.text;
-
-  if (!text && !card && message.attachments.length === 0) {
-    switch (message.type) {
-      case 'media':
-        text = 'An attachment is unavailable.';
-        break;
-      case 'invoice_detail':
-        text = 'Godwit shared an invoice.';
-        break;
-      case 'trip_detail':
-        text = 'Godwit shared trip details.';
-        break;
-      case 'price_rate':
-        text = 'Godwit shared a quote.';
-        break;
-      case 'text':
-        // An empty text document has nothing to show unless it links to a request or invoice.
-        if (!message.linkedContext) return null;
-        break;
-      default:
-        text = 'This message type is not supported yet.';
-    }
-  }
-
-  return {
+  const base: MessageThreadItemData = {
     id: message.messageId,
     sender: message.sender.kind === 'client' ? 'client' : 'concierge',
     senderName: message.sender.name,
     senderInitials: message.sender.initials,
     ...(message.sender.title ? { senderTitle: message.sender.title } : {}),
     ...timeFields(message.createdAtMs),
+  };
+
+  if (message.isDeleted) return { ...base, isDeleted: true };
+
+  const card = mapCard(message);
+  let text = message.text.trim() ? message.text : '';
+  const context = message.linkedContext;
+  const hasContext = Boolean(context && (context.referenceCode || context.title));
+  // The CRM also lists a card's document as an attachment; show it once.
+  const attachments = message.attachments
+    .filter((file) => file.url !== card?.actionUrl)
+    .map((file) => mapAttachment(file));
+
+  if (!text && !card && attachments.length === 0 && !hasContext) {
+    text = CHAT_FALLBACK_TEXT;
+  }
+
+  return {
+    ...base,
     messageType: message.type,
     ...(text ? { text } : {}),
     ...(card ? { card } : {}),
-    ...(message.attachments.length ? { attachments: message.attachments } : {}),
-    ...(message.linkedContext ? { linkedContext: message.linkedContext } : {}),
+    ...(attachments.length ? { attachments } : {}),
+    ...(hasContext && context ? { linkedContext: context } : {}),
     ...(message.sender.kind === 'client'
       ? { deliveryStatus: message.hasPendingWrites ? ('sending' as const) : ('sent' as const) }
       : {}),
   };
 }
 
+export type LocalFileResolver = (item: QueuedChatMessage, file: ChatUploadFile) => string;
+
+/** Client bubbles show neither name nor avatar; the real name is resolved when sending. */
 export function mapQueuedChatMessage(
   item: QueuedChatMessage,
-  session: ChatSession,
-  initials: string,
+  localUri?: LocalFileResolver,
 ): MessageThreadItemData {
+  const attachments = (item.files ?? []).map((file) => {
+    // Prefer the local copy while it exists, so finishing an upload does not reload the image.
+    const local = localUri?.(item, file) ?? '';
+    return mapAttachment(
+      {
+        id: file.id,
+        name: file.name,
+        mimeType: file.mimeType,
+        sizeBytes: file.sizeBytes,
+        storagePath: file.storagePath,
+        url: local || file.url || '',
+      },
+      true,
+    );
+  });
   return {
     id: item.messageId,
     sender: 'client',
-    senderName: session.clientName,
-    senderInitials: initials,
+    senderName: '',
+    senderInitials: '',
     ...timeFields(item.localCreatedAtMs),
-    messageType: 'text',
-    text: item.text,
+    messageType: item.kind ?? 'text',
+    ...(item.text ? { text: item.text } : {}),
+    ...(attachments.length ? { attachments } : {}),
+    ...(item.linkedContext ? { linkedContext: item.linkedContext } : {}),
     deliveryStatus: item.state,
     ...(item.errorMessage ? { deliveryError: item.errorMessage } : {}),
   };
@@ -200,8 +320,7 @@ export function mergeChatMessages(
 export function buildChatTimeline(
   messages: readonly ChatMessage[],
   outbox: readonly QueuedChatMessage[],
-  session: ChatSession,
-  initials: string,
+  localUri?: LocalFileResolver,
 ): MessageThreadItemData[] {
   const saved = mergeChatMessages([], messages);
   const savedIds = new Set(saved.map((message) => message.messageId));
@@ -213,7 +332,7 @@ export function buildChatTimeline(
   for (const queued of outbox) {
     if (savedIds.has(queued.messageId)) continue;
     savedIds.add(queued.messageId);
-    timeline.push(mapQueuedChatMessage(queued, session, initials));
+    timeline.push(mapQueuedChatMessage(queued, localUri));
   }
   return timeline;
 }

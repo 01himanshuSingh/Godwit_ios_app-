@@ -28,7 +28,7 @@ type MessageThreadCardProps = {
   /** Chronological order, oldest first. */
   messages: readonly MessageThreadItemData[];
   onPressCardAction?: (card: MessageStructuredCardData) => void;
-  onOpenUrl?: (url: string) => void;
+  onOpenUrl?: (url: string, title?: string) => void;
   onRetryMessage?: (messageId: string) => void;
   onRemoveMessage?: (messageId: string) => void;
   onLoadOlder?: () => void;
@@ -47,6 +47,21 @@ const maintainVisibleContentPosition = {
 };
 
 export type MessageThreadListRef = FlashListRef<ThreadRow>;
+
+const keyExtractor = (item: ThreadRow) => item.id;
+
+/** Recycle rows only among messages with a similar layout. */
+function getItemType(item: ThreadRow): string {
+  if (item.kind === 'date') return 'date';
+  const { sender, isDeleted, card, attachments, linkedContext } = item.message;
+  let content = linkedContext ? 'linked' : 'text';
+  if (isDeleted) content = 'deleted';
+  else if (card) content = `card-${card.kind}`;
+  else if (attachments?.length) {
+    content = attachments.some((file) => file.previewUri) ? 'image' : 'file';
+  }
+  return `${sender}:${content}`;
+}
 
 /** Virtualized warm-stone conversation canvas with date separators. */
 export function MessageThreadCard({
@@ -141,8 +156,8 @@ export function MessageThreadCard({
         ref={listRef}
         data={rows}
         renderItem={renderItem}
-        keyExtractor={(item) => item.id}
-        getItemType={(item) => (item.kind === 'date' ? 'date' : item.message.sender)}
+        keyExtractor={keyExtractor}
+        getItemType={getItemType}
         ListHeaderComponent={header}
         contentContainerStyle={[styles.content, compact && styles.contentCompact]}
         maintainVisibleContentPosition={maintainVisibleContentPosition}

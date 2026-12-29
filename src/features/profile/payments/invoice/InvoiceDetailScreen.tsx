@@ -4,7 +4,9 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
+import { StyleSheet } from 'react-native';
 
+import { AskGodwitButton } from '@/features/messages/components/AskGodwitButton';
 import { ProfileSectionShell } from '@/features/profile/components/ProfileSectionShell';
 import { PaymentsExceptionCard } from '@/features/profile/payments/components/PaymentsExceptionCard';
 import { InvoiceDetailCard } from '@/features/profile/payments/invoice/components/InvoiceDetailCard';
@@ -132,6 +134,27 @@ export function InvoiceDetailScreen({ saleId }: InvoiceDetailScreenProps) {
           onRefreshPdf={() => void invoiceQuery.refetch()}
         />
       ) : null}
+
+      {!exception && invoice ? (
+        <AskGodwitButton
+          style={styles.ask}
+          adminId={adminId}
+          clientId={clientId}
+          context={{
+            domain: 'invoice',
+            // The CRM matches either identifier.
+            entityId: invoice.invoiceId || invoice.saleId,
+            // invoiceNumber falls back to the raw sale id, which is not a useful reference.
+            referenceCode: invoice.invoiceNumber === invoice.saleId ? '' : invoice.invoiceNumber,
+            title: invoice.title || 'Invoice',
+            subtitle: invoice.totalLabel || undefined,
+          }}
+        />
+      ) : null}
     </ProfileSectionShell>
   );
 }
+
+const styles = StyleSheet.create({
+  ask: { marginTop: 16 },
+});
