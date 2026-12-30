@@ -54,10 +54,10 @@ export function CompleteMagicLinkScreen() {
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (pendingSignupUser) {
+    if (pendingSignupUser || pendingAuth?.mode === 'signup') {
       router.replace('/(auth)/sign-up' as Href);
     }
-  }, [pendingSignupUser, router]);
+  }, [pendingAuth?.mode, pendingSignupUser, router]);
 
   // Track resend cooldown countdown
   useEffect(() => {

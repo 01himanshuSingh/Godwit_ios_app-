@@ -17,6 +17,10 @@ import { fontFamily } from '@/ui/tokens/typography';
 
 type MessageThreadItemProps = {
   item: MessageThreadItemData;
+  /** Continues a run of messages from the same sender. */
+  clustered?: boolean;
+  /** Last message in a run shows the timestamp. */
+  showMeta?: boolean;
   onPressCardAction?: (card: MessageStructuredCardData) => void;
   onOpenUrl?: (url: string, title?: string) => void;
   onRetryMessage?: (messageId: string) => void;
@@ -41,6 +45,8 @@ function UploadLabel({ messageId, time }: { messageId: string; time: string }) {
 
 function MessageThreadItemView({
   item,
+  clustered = false,
+  showMeta = true,
   onPressCardAction,
   onOpenUrl,
   onRetryMessage,
@@ -90,19 +96,21 @@ function MessageThreadItemView({
           {deleted}
           {context}
           {attachments}
-          {item.text ? <MessageTextBubble text={item.text} sender="client" /> : null}
+          {item.text ? (
+            <MessageTextBubble text={item.text} sender="client" onOpenUrl={onOpenUrl} />
+          ) : null}
           {item.card ? (
             <MessageStructuredCard card={item.card} onPressAction={onPressCardAction} />
           ) : null}
           {status === 'sending' && attachments ? (
             <UploadLabel messageId={item.id} time={item.timestampLabel} />
-          ) : (
+          ) : showMeta || status === 'waiting' || status === 'sending' || status === 'failed' ? (
             <Text style={[styles.clientMeta, status === 'failed' && styles.failed]}>
-              {[item.timestampLabel, status ? deliveryLabels[status] : null]
+              {[showMeta ? item.timestampLabel : null, status ? deliveryLabels[status] : null]
                 .filter(Boolean)
                 .join(' · ')}
             </Text>
-          )}
+          ) : null}
           {status === 'failed' ? (
             <View style={styles.failedCard}>
               <Text style={styles.failedTitle}>Message not sent</Text>
@@ -142,25 +150,37 @@ function MessageThreadItemView({
 
   return (
     <View style={[styles.row, compact && styles.rowCompact]}>
-      <View style={styles.avatarCol}>
-        <MessageAvatar initials={item.senderInitials} compact={compact} />
+      <View style={[styles.avatarCol, compact && styles.avatarColCompact]}>
+        {clustered ? (
+          <View style={[styles.avatarSpacer, compact && styles.avatarSpacerCompact]} />
+        ) : (
+          <MessageAvatar initials={item.senderInitials} compact={compact} />
+        )}
       </View>
 
       <View style={[styles.bodyCol, wide && styles.bodyColWide]}>
+        {!clustered && item.senderName ? (
+          <Text style={styles.senderName} numberOfLines={1}>
+            {item.senderName}
+            {item.senderTitle ? ` · ${item.senderTitle}` : ''}
+          </Text>
+        ) : null}
         {deleted}
         {context}
-        {item.text ? <MessageTextBubble text={item.text} sender="concierge" /> : null}
+        {item.text ? (
+          <MessageTextBubble text={item.text} sender="concierge" onOpenUrl={onOpenUrl} />
+        ) : null}
         {item.card ? (
           <MessageStructuredCard card={item.card} onPressAction={onPressCardAction} />
         ) : null}
         {attachments}
 
-        {item.caption || item.timestampLabel ? (
+        {item.caption || (showMeta && (item.senderName || item.timestampLabel)) ? (
           <View style={styles.metaBlock}>
             {item.caption ? <Text style={styles.caption}>{item.caption}</Text> : null}
-            <Text style={styles.senderMeta}>
-              {[item.senderName, item.senderTitle, item.timestampLabel].filter(Boolean).join(' · ')}
-            </Text>
+            {showMeta && item.timestampLabel ? (
+              <Text style={styles.senderMeta}>{item.timestampLabel}</Text>
+            ) : null}
           </View>
         ) : null}
       </View>
@@ -291,6 +311,25 @@ const styles = StyleSheet.create({
   },
   avatarCol: {
     paddingTop: 2,
+    width: 32,
+  },
+  avatarColCompact: {
+    width: 28,
+  },
+  avatarSpacer: {
+    width: 32,
+    height: 32,
+  },
+  avatarSpacerCompact: {
+    width: 28,
+    height: 28,
+  },
+  senderName: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 12,
+    lineHeight: 16,
+    color: colors.fieldLabel,
+    paddingLeft: 2,
   },
   bodyCol: {
     flex: 1,

@@ -27,10 +27,10 @@ export function MagicLinkLandingScreen() {
       router.replace('/');
       return;
     }
-    if (pendingSignupUser) {
+    if (pendingSignupUser || pendingAuth?.mode === 'signup') {
       router.replace('/(auth)/sign-up' as Href);
     }
-  }, [pendingSignupUser, router, session?.clientId]);
+  }, [pendingAuth?.mode, pendingSignupUser, router, session?.clientId]);
 
   useEffect(() => {
     const timer = setTimeout(() => setTimedOut(true), WAIT_MS);
@@ -74,13 +74,11 @@ export function MagicLinkLandingScreen() {
               accessibilityLabel="Continue from email"
               onPress={() => {
                 clearMagicLinkError();
-                router.replace('/(auth)/complete-login' as Href);
+                router.replace((isSignup ? '/(auth)/sign-up' : '/(auth)/complete-login') as Href);
               }}
               style={({ pressed }) => [styles.button, pressed && styles.pressed]}
             >
-              <Text style={styles.buttonLabel}>
-                {isSignup ? 'Check Email Again' : 'Check Email Again'}
-              </Text>
+              <Text style={styles.buttonLabel}>Check Email Again</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"

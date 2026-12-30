@@ -4,10 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
-  Keyboard,
-  KeyboardAvoidingView,
   Linking,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,10 +14,14 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { APP_HEADER_HEIGHT } from '@/features/home/components/HomeHeader';
-import { useHomeTabBarScrollProps } from '@/features/home/tabBar/HomeTabBarVisibility';
+import {
+  useHomeTabBarScrollProps,
+  useSuppressAppHeader,
+  useSuppressHomeTabBar,
+} from '@/features/home/tabBar/HomeTabBarVisibility';
 import { setChatVisible } from '@/features/messages/chatNavigation';
 import { ChatScreenHeader } from '@/features/messages/components/ChatScreenHeader';
 import {
@@ -34,6 +35,7 @@ import {
 import { MessagesEmptyCard } from '@/features/messages/components/MessagesEmptyCard';
 import { SaleTripPickerSheet } from '@/features/messages/components/SaleTripPickerSheet';
 import { pickChatFiles } from '@/features/messages/data/pickChatFiles';
+import { useChatKeyboardInset } from '@/features/messages/hooks/useChatKeyboardInset';
 import { useChatMessages } from '@/features/messages/hooks/useChatMessages';
 import { useChat } from '@/features/messages/providers/ChatProvider';
 import type { MessageStructuredCardData } from '@/features/messages/schemas/messageTypes';
@@ -63,6 +65,7 @@ function MessagesContent() {
   const focused = useIsFocused();
   const tabBarScroll = useHomeTabBarScrollProps();
   const chat = useChat();
+  useSuppressAppHeader(true);
   const {
     session,
     conversation,
@@ -86,8 +89,10 @@ function MessagesContent() {
   const atBottomRef = useRef(true);
 
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
-  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const { keyboardOpen, keyboardPadStyle } = useChatKeyboardInset();
+  const [composerFocused, setComposerFocused] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
+  useSuppressHomeTabBar(composerFocused || keyboardOpen);
   const [unseenCount, setUnseenCount] = useState(0);
   const [files, setFiles] = useState(() => memory.getDraftFiles());
   const [attaching, setAttaching] = useState(false);
@@ -117,22 +122,10 @@ function MessagesContent() {
   }, []);
 
   useEffect(() => {
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const showSub = Keyboard.addListener(showEvent, () => {
-      setKeyboardOpen(true);
-      if (atBottomRef.current) {
-        timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 90);
-      }
-    });
-    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-      if (timer) clearTimeout(timer);
-    };
-  }, []);
+    if (!keyboardOpen || !atBottomRef.current) return;
+    const timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 90);
+    return () => clearTimeout(timer);
+  }, [keyboardOpen]);
 
   const latest = timeline[timeline.length - 1];
   const latestId = latest?.id;
@@ -457,19 +450,30 @@ function MessagesContent() {
       ? 'Messages are currently unavailable.'
       : undefined;
 
+  const disconnected = offline || offlineSession;
   const content = (
     <>
-      <View style={[styles.inner, { paddingHorizontal: pagePad }]}>
-        <ChatScreenHeader
-          name={headerName}
-          status={headerStatus}
-          initials={primary?.initials}
-          extraCount={otherMembers.length}
-          offline={offline || offlineSession}
-        />
+      <ChatScreenHeader
+        name={headerName}
+        status={headerStatus}
+        initials={primary?.initials}
+        extraCount={otherMembers.length}
+        offline={disconnected}
+        topInset={insets.top}
+      />
 
-        {body}
-      </View>
+      {chat.enabled && session && disconnected ? (
+        <View style={styles.offlineBanner} accessibilityLiveRegion="polite">
+          <Feather name="wifi-off" size={13} color={colors.fieldLabel} />
+          <Text style={styles.offlineText}>
+            {offlineSession
+              ? 'Reconnecting. You can still write, and messages send when you are back online.'
+              : 'You’re offline. Messages stay on this device and send when you reconnect.'}
+          </Text>
+        </View>
+      ) : null}
+
+      <View style={[styles.inner, { paddingHorizontal: pagePad }]}>{body}</View>
 
       {chat.enabled && session ? (
         <SaleTripPickerSheet
@@ -499,6 +503,7 @@ function MessagesContent() {
           linkedContext={linkedContext}
           onRemoveContext={clearLinkedContext}
           keyboardOpen={keyboardOpen}
+          onFocusChange={setComposerFocused}
           onComposerGrow={() => {
             if (!atBottomRef.current) return;
             requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
@@ -511,21 +516,7 @@ function MessagesContent() {
     </>
   );
 
-  // iOS overlays the keyboard, so the thread and composer lift together.
-  // Android already resizes the window through softwareKeyboardLayoutMode.
-  if (Platform.OS === 'ios') {
-    return (
-      <KeyboardAvoidingView
-        style={styles.root}
-        behavior="padding"
-        keyboardVerticalOffset={insets.top + APP_HEADER_HEIGHT}
-      >
-        {content}
-      </KeyboardAvoidingView>
-    );
-  }
-
-  return <View style={styles.root}>{content}</View>;
+  return <Animated.View style={[styles.root, keyboardPadStyle]}>{content}</Animated.View>;
 }
 
 const styles = StyleSheet.create({
@@ -539,9 +530,24 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 664,
     alignSelf: 'center',
-    paddingTop: 2,
+    paddingTop: 8,
     paddingBottom: 2,
     gap: 8,
+  },
+  offlineBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    backgroundColor: colors.sand,
+  },
+  offlineText: {
+    flex: 1,
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 12,
+    lineHeight: 16,
+    color: colors.forest,
   },
   center: {
     flex: 1,

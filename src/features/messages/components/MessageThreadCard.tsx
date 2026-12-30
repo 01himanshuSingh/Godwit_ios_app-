@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 
 import { MessageThreadItem } from '@/features/messages/components/MessageThreadItem';
+import { sameChatCluster } from '@/features/messages/data/chatCluster';
 import type {
   MessageStructuredCardData,
   MessageThreadItemData,
@@ -22,7 +23,13 @@ import { fontFamily } from '@/ui/tokens/typography';
 
 type ThreadRow =
   | { kind: 'date'; id: string; label: string }
-  | { kind: 'message'; id: string; message: MessageThreadItemData };
+  | {
+      kind: 'message';
+      id: string;
+      message: MessageThreadItemData;
+      clustered: boolean;
+      lastInCluster: boolean;
+    };
 
 type MessageThreadCardProps = {
   /** Chronological order, oldest first. */
@@ -60,7 +67,7 @@ function getItemType(item: ThreadRow): string {
   else if (attachments?.length) {
     content = attachments.some((file) => file.previewUri) ? 'image' : 'file';
   }
-  return `${sender}:${content}`;
+  return `${sender}:${content}:${item.clustered ? 'c' : 'h'}${item.lastInCluster ? 'e' : 'm'}`;
 }
 
 /** Virtualized warm-stone conversation canvas with date separators. */
@@ -99,7 +106,23 @@ export function MessageThreadCard({
         });
         previousDate = date;
       }
-      result.push({ kind: 'message', id: `message-${message.id}`, message });
+      result.push({
+        kind: 'message',
+        id: `message-${message.id}`,
+        message,
+        clustered: false,
+        lastInCluster: true,
+      });
+    }
+
+    for (let index = 0; index < result.length; index += 1) {
+      const row = result[index];
+      if (row.kind !== 'message') continue;
+      const previous = index > 0 ? result[index - 1] : undefined;
+      const next = index + 1 < result.length ? result[index + 1] : undefined;
+      row.clustered =
+        previous?.kind === 'message' && sameChatCluster(previous.message, row.message);
+      row.lastInCluster = !(next?.kind === 'message' && sameChatCluster(row.message, next.message));
     }
     return result;
   }, [messages]);
@@ -116,9 +139,11 @@ export function MessageThreadCard({
         );
       }
       return (
-        <View style={styles.messageRow}>
+        <View style={[styles.messageRow, !item.lastInCluster && styles.messageRowClustered]}>
           <MessageThreadItem
             item={item.message}
+            clustered={item.clustered}
+            showMeta={item.lastInCluster}
             onPressCardAction={onPressCardAction}
             onOpenUrl={onOpenUrl}
             onRetryMessage={onRetryMessage}
@@ -197,7 +222,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
   },
   messageRow: {
-    paddingBottom: 18,
+    paddingBottom: 16,
+  },
+  messageRowClustered: {
+    paddingBottom: 6,
   },
   dateRow: {
     alignItems: 'center',

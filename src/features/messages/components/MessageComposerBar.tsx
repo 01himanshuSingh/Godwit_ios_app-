@@ -1,4 +1,5 @@
 import Feather from '@expo/vector-icons/Feather';
+import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useImperativeHandle, useRef, useState, type Ref } from 'react';
 import {
@@ -49,6 +50,7 @@ type MessageComposerBarProps = {
   maxLength?: number;
   /** The thread should stay pinned to the latest message as this bar grows. */
   onComposerGrow?: () => void;
+  onFocusChange?: (focused: boolean) => void;
 };
 
 /**
@@ -72,6 +74,7 @@ export function MessageComposerBar({
   disabledMessage,
   maxLength = 8000,
   onComposerGrow,
+  onFocusChange,
 }: MessageComposerBarProps) {
   const { width, height } = useWindowDimensions();
   const tabBarBottomInset = useHomeTabBarBottomInset(6);
@@ -111,7 +114,10 @@ export function MessageComposerBar({
     sendingRef.current = true;
     setSending(true);
     try {
-      if ((await onSend(text)) && valueRef.current === text) onChangeText('');
+      if ((await onSend(text)) && valueRef.current === text) {
+        onChangeText('');
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+      }
     } finally {
       sendingRef.current = false;
       setSending(false);
@@ -121,7 +127,8 @@ export function MessageComposerBar({
   const compact = width < 360;
   const pagePad = compact ? 12 : width >= 768 ? 32 : 16;
   const hasFiles = files.length > 0;
-  const showActions = Boolean(onPressAttach || onPressAskTrip) && !typing;
+  const showActions = Boolean(onPressAttach || onPressAskTrip);
+  const compactActions = typing;
   const canSend =
     !disabled &&
     !sending &&
@@ -136,7 +143,7 @@ export function MessageComposerBar({
           styles.wrapper,
           {
             paddingHorizontal: pagePad,
-            paddingBottom: keyboardOpen ? 10 : tabBarBottomInset,
+            paddingBottom: typing ? 8 : tabBarBottomInset,
           },
         ]}
       >
@@ -154,7 +161,7 @@ export function MessageComposerBar({
         styles.wrapper,
         {
           paddingHorizontal: pagePad,
-          paddingBottom: keyboardOpen ? 10 : tabBarBottomInset,
+          paddingBottom: typing ? 8 : tabBarBottomInset,
         },
       ]}
     >
@@ -247,6 +254,7 @@ export function MessageComposerBar({
                 }}
                 style={({ pressed }) => [
                   styles.action,
+                  compactActions && styles.actionCompact,
                   (disabled || attaching) && styles.sendDisabled,
                   pressed && styles.pressed,
                 ]}
@@ -256,7 +264,7 @@ export function MessageComposerBar({
                 ) : (
                   <Feather name="paperclip" size={15} color={colors.forest} />
                 )}
-                <Text style={styles.actionLabel}>Attach</Text>
+                {compactActions ? null : <Text style={styles.actionLabel}>Attach</Text>}
               </Pressable>
             ) : null}
 
@@ -273,12 +281,13 @@ export function MessageComposerBar({
                 style={({ pressed }) => [
                   styles.action,
                   styles.actionTrip,
+                  compactActions && styles.actionCompact,
                   disabled && styles.sendDisabled,
                   pressed && styles.pressed,
                 ]}
               >
                 <Feather name="briefcase" size={15} color={colors.forest} />
-                <Text style={styles.actionLabel}>Ask about a trip</Text>
+                {compactActions ? null : <Text style={styles.actionLabel}>Ask about a trip</Text>}
               </Pressable>
             ) : null}
           </View>
@@ -289,8 +298,14 @@ export function MessageComposerBar({
             <TextInput
               value={value}
               onChangeText={onChangeText}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
+              onFocus={() => {
+                setFocused(true);
+                onFocusChange?.(true);
+              }}
+              onBlur={() => {
+                setFocused(false);
+                onFocusChange?.(false);
+              }}
               onContentSizeChange={(event) => setTextHeight(event.nativeEvent.contentSize.height)}
               placeholder={hasFiles ? 'Add a message (optional)' : 'Message Godwit'}
               placeholderTextColor="#8B8D86"
@@ -377,6 +392,11 @@ const styles = StyleSheet.create({
   actionTrip: {
     backgroundColor: '#F3EBDD',
     borderColor: colors.sand,
+  },
+  actionCompact: {
+    minWidth: 40,
+    paddingHorizontal: 11,
+    justifyContent: 'center',
   },
   actionLabel: {
     fontFamily: fontFamily.manrope.semibold,

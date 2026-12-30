@@ -34,6 +34,9 @@ export default function NotFoundScreen() {
   }
 
   if (waiting) {
+    if (pendingAuth?.mode === 'signup') {
+      return <Redirect href="/(auth)/sign-up" />;
+    }
     return <Redirect href="/(auth)/magic-link" />;
   }
 

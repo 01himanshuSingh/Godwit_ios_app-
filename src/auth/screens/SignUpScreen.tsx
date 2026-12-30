@@ -1,15 +1,19 @@
 /**
- * Client Sign Up flow:
+ * Client Sign Up flow, all on this screen:
  * - Step 1: Email availability check (`checkClientSignupEmail`) + send passwordless verification link.
- * - Step 2: Email verification on `/(auth)/complete-login` (`mode: 'signup'`).
+ * - Step 2: Stay here while waiting. `useMagicLinkHandler` verifies the tapped link once.
  * - Step 3: Client details & account activation (`registerClientAccount`), auto-resumed if app closes mid-signup.
  */
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import { useRouter, type Href } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
+  type AppStateStatus,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -23,6 +27,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AuthFlowSteps } from '@/auth/components/AuthFlowSteps';
 import { useAuth } from '@/auth/providers/AuthProvider';
+import { isFirebaseMagicLink } from '@/auth/services/magicLink/completeMagicLink';
+import { getResendCooldownUntil } from '@/auth/services/pendingAuthStorage';
 import {
   isAlreadyExistsError,
   mapSignupCallableError,
@@ -46,8 +52,13 @@ export function SignUpScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const {
+    pendingAuth,
+    pendingMagicLinkEmail,
     pendingSignupUser,
     startSignupMagicLink,
+    completeMagicLinkSignIn,
+    resendMagicLinkEmail,
+    clearPendingMagicLink,
     completeClientRegistration,
     cancelPendingSignup,
     magicLinkError,
@@ -70,8 +81,15 @@ export function SignUpScreen() {
   // Shared state
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [link, setLink] = useState('');
+  const [linkFocused, setLinkFocused] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
 
   const isDetailsStep = Boolean(pendingSignupUser);
+  const waitingEmail = pendingAuth?.email || pendingMagicLinkEmail || '';
+  const isWaitingStep = !isDetailsStep && pendingAuth?.mode === 'signup' && Boolean(waitingEmail);
   const errorText = localError ?? magicLinkError;
 
   async function onCheckEmailAndSendLink() {
@@ -88,7 +106,6 @@ export function SignUpScreen() {
     setSubmitting(true);
     try {
       await startSignupMagicLink(normalized);
-      router.replace('/(auth)/complete-login' as Href);
     } catch (err) {
       if (isAlreadyExistsError(err)) {
         setAlreadyExistsEmail(normalized);
@@ -175,6 +192,101 @@ export function SignUpScreen() {
     }
   }
 
+  async function onResendLink() {
+    if (resending || cooldownSeconds > 0) return;
+    setLocalError(null);
+    setResendMessage(null);
+    clearMagicLinkError();
+    setResending(true);
+    try {
+      await resendMagicLinkEmail();
+      setResendMessage('A fresh link has been sent to your email.');
+    } catch (err) {
+      setLocalError(
+        mapSignupCallableError(err, 'We couldn’t resend the link right now. Please try again.'),
+      );
+    } finally {
+      setResending(false);
+    }
+  }
+
+  async function onDifferentEmail() {
+    setLocalError(null);
+    setResendMessage(null);
+    clearMagicLinkError();
+    setLink('');
+    await clearPendingMagicLink();
+  }
+
+  async function onPasteVerify() {
+    setLocalError(null);
+    clearMagicLinkError();
+    const trimmed = link.trim();
+    if (!trimmed) {
+      setLocalError('Paste the verification link from your email.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await completeMagicLinkSignIn(trimmed);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Verification failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!isWaitingStep) return;
+    let active = true;
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const syncCooldown = async () => {
+      const until = await getResendCooldownUntil();
+      const remaining = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      if (!active) return;
+      setCooldownSeconds(remaining);
+      if (remaining > 0) {
+        timer = setInterval(() => {
+          const next = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+          setCooldownSeconds(next);
+          if (next <= 0 && timer) {
+            clearInterval(timer);
+            timer = null;
+          }
+        }, 1000);
+      }
+    };
+
+    void syncCooldown();
+    return () => {
+      active = false;
+      if (timer) clearInterval(timer);
+    };
+  }, [isWaitingStep, pendingAuth?.sentAt]);
+
+  useEffect(() => {
+    if (!__DEV__ || !isWaitingStep) return;
+    let cancelled = false;
+    const readFromClipboard = () => {
+      void Clipboard.getStringAsync()
+        .then((raw) => {
+          const text = raw.trim();
+          if (!cancelled && text && isFirebaseMagicLink(text)) setLink(text);
+        })
+        .catch(() => undefined);
+    };
+    readFromClipboard();
+    const onChange = (state: AppStateStatus) => {
+      if (state === 'active') readFromClipboard();
+    };
+    const sub = AppState.addEventListener('change', onChange);
+    return () => {
+      cancelled = true;
+      sub.remove();
+    };
+  }, [isWaitingStep]);
+
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <View style={styles.topBand} />
@@ -195,17 +307,114 @@ export function SignUpScreen() {
             <Text style={styles.brand} accessibilityRole="header">
               GODWIT
             </Text>
-            <AuthFlowSteps active={isDetailsStep ? 2 : 0} />
-            <Text style={styles.eyebrow}>{isDetailsStep ? 'YOUR DETAILS' : 'CREATE ACCOUNT'}</Text>
-            <Text style={styles.title}>{isDetailsStep ? 'Almost There' : 'Join Godwit'}</Text>
+            <AuthFlowSteps active={isDetailsStep ? 2 : isWaitingStep ? 1 : 0} />
+            <Text style={styles.eyebrow}>
+              {isDetailsStep
+                ? 'YOUR DETAILS'
+                : isWaitingStep
+                  ? 'VERIFY YOUR EMAIL'
+                  : 'CREATE ACCOUNT'}
+            </Text>
+            <Text style={styles.title}>
+              {isDetailsStep ? 'Almost There' : isWaitingStep ? 'Check Your Inbox' : 'Join Godwit'}
+            </Text>
             <Text style={styles.subtitle}>
               {isDetailsStep
                 ? 'Your email is verified. Add your name and phone so your Godwit team can reach you.'
-                : 'No password. Enter your email and we’ll send a one-time link. Tapping it on this phone opens Godwit and continues automatically.'}
+                : isWaitingStep
+                  ? `We sent one link to ${waitingEmail}. Tap it on this phone. Godwit verifies it here and continues. You do not need a second email.`
+                  : 'No password. Enter your email and we’ll send a one-time link. Tapping it on this phone opens Godwit and continues automatically.'}
             </Text>
           </View>
 
-          {!isDetailsStep ? (
+          {isWaitingStep ? (
+            <View style={styles.card}>
+              {errorText ? (
+                <Text style={styles.error} accessibilityRole="alert">
+                  {errorText}
+                </Text>
+              ) : resendMessage ? (
+                <Text style={styles.hint}>{resendMessage}</Text>
+              ) : (
+                <Text style={styles.hint}>
+                  Waiting for you to tap the link. Keep Godwit installed on this phone.
+                </Text>
+              )}
+
+              {__DEV__ ? (
+                <>
+                  <Text style={[styles.label, styles.fieldSpacing]}>Magic link (Dev)</Text>
+                  <TextInput
+                    style={[styles.input, styles.linkInput, linkFocused && styles.inputFocused]}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    multiline
+                    value={link}
+                    onChangeText={setLink}
+                    onFocus={() => setLinkFocused(true)}
+                    onBlur={() => setLinkFocused(false)}
+                    editable={!submitting}
+                    placeholder="Paste the full Firebase link"
+                    placeholderTextColor={colors.muted}
+                    accessibilityLabel="Magic link"
+                  />
+                  <Pressable
+                    style={[styles.button, (submitting || !link.trim()) && styles.buttonDisabled]}
+                    onPress={() => void onPasteVerify()}
+                    disabled={submitting || !link.trim()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Verify and Continue"
+                  >
+                    {submitting ? (
+                      <ActivityIndicator color={colors.primaryForeground} />
+                    ) : (
+                      <Text style={styles.buttonLabel}>Verify and Continue</Text>
+                    )}
+                  </Pressable>
+                </>
+              ) : Platform.OS === 'ios' ? (
+                <Pressable
+                  style={styles.button}
+                  onPress={() => {
+                    void Linking.openURL('message://').catch(() => undefined);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open Mail"
+                >
+                  <Text style={styles.buttonLabel}>Open Mail</Text>
+                </Pressable>
+              ) : null}
+
+              <Pressable
+                style={[
+                  styles.secondary,
+                  (resending || cooldownSeconds > 0) && styles.buttonDisabled,
+                ]}
+                onPress={() => void onResendLink()}
+                disabled={resending || cooldownSeconds > 0 || submitting}
+                accessibilityRole="button"
+                accessibilityLabel="Resend email link"
+              >
+                <Text style={styles.secondaryLabel}>
+                  {resending
+                    ? 'Sending New Link…'
+                    : cooldownSeconds > 0
+                      ? `Resend Link in ${cooldownSeconds}s`
+                      : 'Resend Link'}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                style={styles.secondary}
+                onPress={() => void onDifferentEmail()}
+                disabled={submitting || resending}
+                accessibilityRole="button"
+                accessibilityLabel="Use a Different Email"
+              >
+                <Text style={styles.secondaryLabel}>Use a Different Email</Text>
+              </Pressable>
+            </View>
+          ) : !isDetailsStep ? (
             <View style={styles.card}>
               <Text style={styles.label}>Email</Text>
               <TextInput
@@ -570,6 +779,11 @@ const styles = StyleSheet.create({
   },
   inputFocused: {
     borderColor: colors.accent,
+  },
+  linkInput: {
+    minHeight: 96,
+    textAlignVertical: 'top',
+    fontSize: 13,
   },
   phoneRow: {
     flexDirection: 'row',

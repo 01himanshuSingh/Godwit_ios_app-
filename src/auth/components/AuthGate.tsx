@@ -1,8 +1,8 @@
 /**
  * Auth gate: Firebase + validated client session required for app surfaces.
  * - Verified signup user awaiting Step 3 (`registerClientAccount`) → sign-up
- * - Email deep link → magic-link, then sign-up details or home
- * - Pending magic-link wait → complete-login (survives Expo Go reload)
+ * - Signup wait / verify → sign-up (same page)
+ * - Sign-in pending magic-link wait → complete-login (survives Expo Go reload)
  * - Unauthenticated users can navigate freely between sign-in, sign-up, complete-login, and magic-link.
  * Cold-start spinner is handled by GodwitBootGate — keep this surface quiet.
  */
@@ -52,7 +52,19 @@ export function AuthGate({ children }: AuthGateProps) {
       return;
     }
 
-    if (!signedIn && waitingForLink && !onCompleteLogin && !onMagicLink) {
+    // Signup stays on Sign up: wait, verify, then details. Sign-in still uses complete-login.
+    if (!signedIn && waitingForLink && pendingAuth?.mode === 'signup' && !onSignUp) {
+      router.replace(SIGN_UP_HREF);
+      return;
+    }
+
+    if (
+      !signedIn &&
+      waitingForLink &&
+      pendingAuth?.mode !== 'signup' &&
+      !onCompleteLogin &&
+      !onMagicLink
+    ) {
       router.replace(COMPLETE_LOGIN_HREF);
       return;
     }
@@ -65,6 +77,7 @@ export function AuthGate({ children }: AuthGateProps) {
     signedIn,
     inAuthGroup,
     waitingForLink,
+    pendingAuth?.mode,
     pendingSignupUser,
     onCompleteLogin,
     onMagicLink,
