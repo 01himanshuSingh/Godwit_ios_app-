@@ -1,9 +1,10 @@
 /**
  * Rewrite third-party deep links before Expo Router matches a page.
  * Firebase email magic links open as `godwit:///__/auth/links?link=…`
- * which is not an app route — without this, users see "Unmatched Route".
+ * or `https://<authDomain>/finishSignIn?flow=signup&oobCode=…`.
  *
- * Auth completion still runs via `useMagicLinkHandler` (Linking URL events).
+ * Keep this file self-contained — Expo may load it before path aliases.
+ * Auth completion still runs via `useMagicLinkHandler`.
  */
 function isFirebaseAuthDeepLink(path: string): boolean {
   const value = path.trim();
@@ -13,7 +14,10 @@ function isFirebaseAuthDeepLink(path: string): boolean {
     value.includes('finishSignIn') ||
     value.includes('oobCode') ||
     value.includes('mode=signIn') ||
-    value.includes('auth/action')
+    value.includes('auth/action') ||
+    value.includes('auth/magic-link') ||
+    value.includes('flow=signup') ||
+    value.includes('flow=signin')
   );
 }
 
@@ -26,8 +30,7 @@ export function redirectSystemPath({
 }): string {
   try {
     if (isFirebaseAuthDeepLink(path)) {
-      // Stay on the waiting / complete-login surface while Linking completes sign-in.
-      return '/(auth)/complete-login';
+      return '/(auth)/magic-link';
     }
     return path;
   } catch {

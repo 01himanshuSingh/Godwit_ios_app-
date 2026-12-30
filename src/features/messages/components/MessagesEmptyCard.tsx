@@ -12,9 +12,10 @@ const SUGGESTIONS = [
 
 type Props = {
   onSelectSuggestion?: (text: string) => void;
+  onAskTrip?: () => void;
 };
 
-export function MessagesEmptyCard({ onSelectSuggestion }: Props) {
+export function MessagesEmptyCard({ onSelectSuggestion, onAskTrip }: Props) {
   const { width } = useWindowDimensions();
   const narrow = width < 360;
 
@@ -30,6 +31,18 @@ export function MessagesEmptyCard({ onSelectSuggestion }: Props) {
         Write to your Godwit travel team about an upcoming journey, a booking, or any special
         request.
       </Text>
+
+      {onAskTrip ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Ask about a trip"
+          onPress={onAskTrip}
+          style={({ pressed }) => [styles.tripAction, pressed && styles.pressed]}
+        >
+          <Feather name="briefcase" size={15} color={colors.forest} />
+          <Text style={styles.tripActionText}>Ask about a current or upcoming trip</Text>
+        </Pressable>
+      ) : null}
 
       {onSelectSuggestion ? (
         <View style={styles.suggestions}>
@@ -81,6 +94,28 @@ const styles = StyleSheet.create({
     color: colors.muted,
     textAlign: 'center',
     maxWidth: 320,
+  },
+  tripAction: {
+    alignSelf: 'stretch',
+    minHeight: 46,
+    marginTop: 4,
+    borderRadius: 12,
+    backgroundColor: '#F3EBDD',
+    borderWidth: 1,
+    borderColor: colors.sand,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  tripActionText: {
+    flexShrink: 1,
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 13,
+    color: colors.forest,
+    textAlign: 'center',
   },
   suggestions: {
     alignSelf: 'stretch',

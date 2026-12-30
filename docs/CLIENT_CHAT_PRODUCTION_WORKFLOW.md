@@ -1,15 +1,15 @@
 # Godwit Mobile Chat Architecture
 
-| Item       | Details                                                                                     |
-| ---------- | ------------------------------------------------------------------------------------------- |
-| Platform   | React Native (Expo) client app, Firebase JS SDK                                             |
-| Version    | 3.0                                                                                         |
-| Date       | 29 December 2026                                                                            |
-| Supersedes | Production Chat Module and Workflow v2.0 (28 December 2026)                                 |
-| Basis      | Godwit Mobile Chat Architecture v3.0, corrected against staging data and deployed functions |
-| Status     | App work for releases 1 and 2 and Ask Godwit is built. External work is in section 12.2.    |
-| Staging    | `debug-godwit-3bd83`                                                                        |
-| Production | `godwittravel-ec131`                                                                        |
+| Item       | Details                                                                                                                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Platform   | React Native (Expo) client app, Firebase JS SDK                                                                                                                                             |
+| Version    | 3.1                                                                                                                                                                                         |
+| Date       | 30 December 2026                                                                                                                                                                            |
+| Supersedes | Production Chat Module and Workflow v3.0 (29 December 2026)                                                                                                                                 |
+| Basis      | Godwit Mobile Chat Architecture v3.0, corrected against staging data and deployed functions                                                                                                 |
+| Status     | App work for releases 1 and 2, Ask Godwit, and the in-chat sale picker is built. Sale-picker rules still need emulator testing and deploy before release. External work is in section 12.2. |
+| Staging    | `debug-godwit-3bd83`                                                                                                                                                                        |
+| Production | `godwittravel-ec131`                                                                                                                                                                        |
 
 This document describes how the Messages screen works with the chat data that the CRM and Cloud Functions already use. **The app adds no Firestore collections or fields, and no stored data has to be migrated.** Migration happens only in app code.
 
@@ -172,7 +172,7 @@ Treat every field as optional when reading. Some existing conversations have no 
 | `type`                                                 | `'media'` with files, else `'<domain>_query'` with a linked record, else `'text'` |
 | `text`                                                 | Trimmed, 1 to 8,000 characters; may be empty for media                            |
 | `attachments`                                          | `[]`, or up to 5 uploaded files (section 6.4)                                     |
-| `linkedContext`                                        | `null`, or the record chosen with Ask Godwit                                      |
+| `linkedContext`                                        | `null`, or the record chosen with Ask Godwit or the sale picker                   |
 | `invoiceDetailCard`, `tripDetailCard`, `priceRateCard` | `null`                                                                            |
 | `createdAt`                                            | `serverTimestamp()`                                                               |
 
@@ -307,6 +307,108 @@ Open the same conversation with a removable context chip. The message carries `l
 | Trip detail               | `sale`    | `saleId`                 |
 | Invoice detail            | `invoice` | `invoiceId`, or `saleId` |
 | Request sent confirmation | `enquiry` | `enquiryId`              |
+| Messages, sale picker     | `sale`    | `saleId`                 |
+
+### 6.8 In-chat sale reference
+
+On Messages, the client picks a current or upcoming sale, the sale sits as a removable chip, then they type a question and send. Staff see the same linked-trip chip they already get from Ask Godwit. This reuses the send path, outbox, and chip. It adds no collection and no message field. The client must not write `tripDetailCard`, `chatLog`, or staff fields.
+
+Trip-detail **Ask Godwit** already builds this context. The missing piece is choosing the sale inside chat.
+
+#### Flow
+
+```text
+Messages
+  tap "Ask about a trip" next to the attach button
+    -> load current and upcoming sales for this adminId + clientId
+    -> pick one sale
+    -> show chip: TRIP · confirmationNo · title
+  type question (required)
+  Send
+    -> queue message with linkedContext
+    -> transaction writes:
+         type: sale_query
+         lastMessageKind: sale_query
+         lastMessageContextType: sale
+         linkedContext: {
+           domain: sale,
+           entityId: saleId,
+           referenceCode: confirmationNo or empty,
+           title: displayTitle,
+           subtitle: date · city   // omitted when there is no date or city
+         }
+         text: the question
+    -> CRM inbox shows TRIP
+    -> staff open the thread and see the chip + question
+```
+
+The chip attaches to the next message only, same as Ask Godwit. With files attached, the type stays `media` and `linkedContext` is kept.
+
+#### Sales list
+
+Read `admins/{adminId}/clients/{clientId}/sales/{saleId}` through the existing sales helpers. Do not add a collection.
+
+`getClientUpcomingSales` already returns current trips. Its default is `includeCurrent: true`, so a trip whose travel date is today is included with later dates. Cancelled sales stay hidden unless `includeCancelled` is true. Trips with no travel date stay out, because their bucket is `unknown`. `getClientUpcomingSalesPage` uses the same default when the mode is `upcoming`. Past trips are out of scope for this picker.
+
+Use only fields already on `ClientSaleTrip`:
+
+| Field           | Source                                                  |
+| --------------- | ------------------------------------------------------- |
+| `entityId`      | `saleId`                                                |
+| `referenceCode` | `confirmationNo`, or `''`                               |
+| `title`         | `displayTitle`                                          |
+| `subtitle`      | Travel date and city, only when at least one is present |
+
+Never send `undefined`. Firestore rejects it. If there is no date or city, leave `subtitle` out of the queued context. The writer may then store `null`, matching the CRM.
+
+Ask Godwit on trip detail and the chat picker must call one shared mapper, so the same sale produces an identical `linkedContext`.
+
+#### App work
+
+1. Messages: an **Ask about a trip** action next to the attach button.
+2. A picker sheet that lists current and upcoming sales for this session's `adminId` and `clientId`.
+3. The picker has loading, empty, error, and offline states. Offline uses only sales already loaded in this session; it does not invent a sale.
+4. Reuse the composer chip, outbox, and send. Attach the picked `ChatLinkedContext`.
+5. Clear the chip once the message is queued, and again on account switch. A chip kept for the previous client must not appear for the next one.
+6. Keep `linkedContext` on the stored queue entry, so a retry after a restart still has it. The current outbox already stores and resends that field; do not drop it.
+7. Keep Ask Godwit on trip detail.
+
+#### Rules, emulator, and release order
+
+Do not rely on open staging. If staging accepts every write, a successful test only proves the screen and the CRM, not that the message will pass real rules.
+
+Write the rules with the picker, test them in the emulator, and deploy them before the app release. Rules must allow all of these:
+
+- Message `type: 'sale_query'` with `linkedContext`
+- Preview `lastMessageKind: 'sale_query'`
+- Preview `lastMessageContextType: 'sale'`
+- The sale document exists under this client's `sales` path
+
+Plain text messages must still require `linkedContext == null`.
+
+Sale-reference checks to add, not the full rule:
+
+```javascript
+let c = request.resource.data.linkedContext;
+
+c.keys().hasOnly(['domain','entityId','referenceCode','title','subtitle'])
+&& c.domain == 'sale'
+&& c.entityId is string
+&& c.title is string
+&& exists(/databases/$(database)/documents/admins/$(adminId)/clients/$(clientId)/sales/$(c.entityId))
+```
+
+`sendChatMessage` writes only `domain`, `entityId`, `referenceCode`, `title`, and `subtitle` when a subtitle exists. A missing reference is stored as `null`. A missing subtitle is left out. The emulator must use this exact object. A made-up `saleId` must be rejected. Older client messages may still contain the CRM null fields `serviceType`, `statusBadge`, and `amountLabel`; rules apply to new writes only.
+
+The section 8 preview rule already sets `lastMessageKind` from the message type and `lastMessageContextType` from `linkedContext.domain`. Keep that. Do not leave the sale query allowed only because staging is open.
+
+Suggested order: picker and rules together, emulator tests, deploy rules, then the staging checks in section 12.1.
+
+#### Outside the app
+
+- Backend owns the rule deploy. Section 8 proposed rules have not been run in the emulator.
+- CRM needs no UI change if it already shows the client linked-context chip. Inbox tags `sale` or `sale_query` as `TRIP`. The thread chip shows `domain`, `referenceCode`, `title`, and `subtitle`.
+- `onClientMessage` must still raise the staff count and send the staff push for `sale_query`.
 
 ---
 
@@ -586,6 +688,14 @@ match /admins/{adminId}/conversations/{clientId} {
 
 Test the media rule with five files in the Emulator, because Firestore limits how many expressions one request may evaluate. Pin the bucket name in `validFile` before deploying.
 
+For the in-chat sale picker, also test these in the Emulator before deploy. Do not treat an open staging project as proof:
+
+- A `sale_query` whose `linkedContext.entityId` is a real sale of this client is accepted, and the preview may set `lastMessageKind: 'sale_query'` and `lastMessageContextType: 'sale'`.
+- A made-up sale ID is rejected.
+- A plain text message with `linkedContext` set is rejected.
+- A plain text message with `linkedContext == null` is still accepted.
+- The context object under test is the exact object `sendChatMessage` writes. See section 6.8 for the key-list mismatch between the proposed `hasOnly` check and the current writer.
+
 In the merged rules, staff keep access to `chatLog` and need a narrow update rule that allows only the soft delete.
 
 ### 8.2 Storage rules (release 2)
@@ -636,18 +746,22 @@ Add this to the index file that is deployed, so a later deploy does not drop it.
 
 ## 9. Screen States
 
-| State                   | Behavior                                                                   |
-| ----------------------- | -------------------------------------------------------------------------- |
-| Loading                 | Loading indicator                                                          |
-| Empty, server confirmed | Welcome card; opening writes nothing                                       |
-| Offline                 | Banner; queued messages stay visible. History is not kept after a restart. |
-| Sending, Waiting, Sent  | Delivery label under the bubble                                            |
-| Failed                  | Label with **Retry** and **Remove**                                        |
-| Deleted                 | Muted placeholder in the same position                                     |
-| Archived                | History only; a notice replaces the input                                  |
-| Listener error          | Error card with **Retry**; loaded messages stay visible                    |
-| Permission denied       | Ask the client to sign in again or contact Godwit                          |
-| Feature disabled        | Unavailable screen; no listeners and no badge                              |
+| State                   | Behavior                                                                    |
+| ----------------------- | --------------------------------------------------------------------------- |
+| Loading                 | Loading indicator                                                           |
+| Empty, server confirmed | Welcome card; opening writes nothing                                        |
+| Offline                 | Banner; queued messages stay visible. History is not kept after a restart.  |
+| Sending, Waiting, Sent  | Delivery label under the bubble                                             |
+| Failed                  | Label with **Retry** and **Remove**                                         |
+| Deleted                 | Muted placeholder in the same position                                      |
+| Archived                | History only; a notice replaces the input                                   |
+| Listener error          | Error card with **Retry**; loaded messages stay visible                     |
+| Permission denied       | Ask the client to sign in again or contact Godwit                           |
+| Feature disabled        | Unavailable screen; no listeners and no badge                               |
+| Sale picker loading     | Indicator in the sheet; the composer stays usable                           |
+| Sale picker empty       | Say there is no current or upcoming trip to ask about                       |
+| Sale picker error       | Message with **Retry**; do not keep a half-selected sale                    |
+| Sale picker offline     | Say the trip list needs a connection, unless this session already loaded it |
 
 Keep the current theme: forest `#1B2915`, sand `#D8CDB8`, background `#EDECEA`, Cormorant Garamond headings, and Manrope body. Client bubbles sit on the right, Godwit messages on the left with avatar and name, with date separators and the input above the keyboard and tab bar.
 
@@ -682,12 +796,13 @@ Session resolution and watching, live messages, pagination, idempotent sending, 
 
 The app code for these steps is in place. Verify each one on a device build.
 
-| Step | Work                                                            | Done when                                                 |
-| ---- | --------------------------------------------------------------- | --------------------------------------------------------- |
-| 11   | Richer cards and `expo-image` thumbnails                        | Every CRM card type renders on staging                    |
-| 12   | `chatUpload.ts`, media entries in the outbox, attachment picker | A retried upload creates one message                      |
-| 13   | `chatPush.ts` and a custom entry file                           | A tap opens Messages from a closed app on iOS and Android |
-| 14   | Ask Godwit                                                      | The linked record appears in the CRM                      |
+| Step | Work                                                                                                  | Done when                                                                        |
+| ---- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| 11   | Richer cards and `expo-image` thumbnails                                                              | Every CRM card type renders on staging                                           |
+| 12   | `chatUpload.ts`, media entries in the outbox, attachment picker                                       | A retried upload creates one message                                             |
+| 13   | `chatPush.ts` and a custom entry file                                                                 | A tap opens Messages from a closed app on iOS and Android                        |
+| 14   | Ask Godwit                                                                                            | The linked record appears in the CRM                                             |
+| 15   | In-chat sale picker. App code is in place. Rules still need the emulator and a deploy before release. | A picked sale survives a restart retry and is rejected when the sale ID is fake. |
 
 ---
 
@@ -731,19 +846,28 @@ The app code for these steps is in place. Verify each one on a device build.
 - [ ] Archived conversations reject sends.
 - [ ] Logout leaves no data, listener, or device token when online.
 - [ ] Turning off the feature flag stops all chat listeners.
+- [ ] The CRM inbox shows `TRIP` and the thread shows the sale chip for a chat-picker `sale_query`.
+- [ ] `onClientMessage` still updates the staff count and sends a push for `sale_query`.
+- [ ] Ask Godwit and the chat picker produce identical `linkedContext` for the same sale.
+- [ ] The emulator rejects a made-up sale ID.
+- [ ] The chip clears after the message is queued, and it does not carry over to another account.
+- [ ] A queued sale reference still has `linkedContext` after an app restart and retry.
+- [ ] The sale picker shows loading, empty, error, and offline states.
 
 ### 12.2 Dependencies outside the app
 
-| Owner   | Needed                                                                                                      | Before    |
-| ------- | ----------------------------------------------------------------------------------------------------------- | --------- |
-| Backend | Deploy full security rules and the index; confirm the functions exist in production                         | Release 1 |
-| CRM     | Stop writing internal notes into the shared preview and clean old previews                                  | Release 1 |
-| CRM     | Load the newest messages. Current listeners load the oldest 50 or 300.                                      | Release 1 |
-| CRM     | Name an owner for conversations from clients with no assigned team. Only the admin "All" inbox shows them.  | Release 1 |
-| CRM     | Clear content when deleting a message                                                                       | Release 1 |
-| Backend | Recover the function source. Optionally record processed events and ignore stale preview updates.           | Release 1 |
-| Backend | Replace message text in client pushes with generic text                                                     | Release 2 |
-| Backend | Deploy the section 8 rules for `media` and linked messages, and remove abandoned uploads                    | Release 2 |
-| Backend | Keep the media preview in `onClientMessage`; it currently blanks `lastMessageText` when there is no caption | Release 2 |
-| Backend | Register the iOS and Android apps in Firebase and add an APNs key                                           | Release 2 |
-| Backend | Support several devices per client, if required                                                             | Later     |
+| Owner   | Needed                                                                                                                                                           | Before                             |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Backend | Deploy full security rules and the index; confirm the functions exist in production                                                                              | Release 1                          |
+| CRM     | Stop writing internal notes into the shared preview and clean old previews                                                                                       | Release 1                          |
+| CRM     | Load the newest messages. Current listeners load the oldest 50 or 300.                                                                                           | Release 1                          |
+| CRM     | Name an owner for conversations from clients with no assigned team. Only the admin "All" inbox shows them.                                                       | Release 1                          |
+| CRM     | Clear content when deleting a message                                                                                                                            | Release 1                          |
+| Backend | Recover the function source. Optionally record processed events and ignore stale preview updates.                                                                | Release 1                          |
+| Backend | Replace message text in client pushes with generic text                                                                                                          | Release 2                          |
+| Backend | Deploy the section 8 rules for `media` and linked messages, and remove abandoned uploads                                                                         | Release 2                          |
+| Backend | Keep the media preview in `onClientMessage`; it currently blanks `lastMessageText` when there is no caption                                                      | Release 2                          |
+| Backend | Emulator-test and deploy sale-picker rules: `sale_query`, `lastMessageKind`, `lastMessageContextType`, sale ownership, and `linkedContext == null` on plain text | Before the sale-picker app release |
+| Backend | Confirm `onClientMessage` still counts and pushes a `sale_query`                                                                                                 | Before the sale-picker app release |
+| Backend | Register the iOS and Android apps in Firebase and add an APNs key                                                                                                | Release 2                          |
+| Backend | Support several devices per client, if required                                                                                                                  | Later                              |

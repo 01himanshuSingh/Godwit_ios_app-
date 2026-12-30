@@ -1,6 +1,7 @@
 import * as Linking from 'expo-linking';
 import { useEffect, useRef } from 'react';
 
+import { isFirebaseAuthDeepLink } from '@/auth/services/magicLink/authDeepLink';
 import {
   completeMagicLink,
   isFirebaseMagicLink,
@@ -22,14 +23,8 @@ function isMagicLinkUrl(url: string): boolean {
     return true;
   }
   const parsed = Linking.parse(url);
-  const path = parsed.path ?? '';
-  return (
-    path.includes('auth/magic-link') ||
-    path.includes('finishSignIn') ||
-    path.includes('__/auth') ||
-    url.includes('oobCode') ||
-    url.includes('mode=signIn')
-  );
+  const path = `${parsed.path ?? ''} ${url}`;
+  return isFirebaseAuthDeepLink(path) || path.includes('magic-link');
 }
 
 type UseMagicLinkHandlerOptions = {

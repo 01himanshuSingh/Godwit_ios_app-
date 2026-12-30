@@ -21,6 +21,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AuthFlowSteps } from '@/auth/components/AuthFlowSteps';
 import { useAuth } from '@/auth/providers/AuthProvider';
 import {
   isAlreadyExistsError,
@@ -194,16 +195,13 @@ export function SignUpScreen() {
             <Text style={styles.brand} accessibilityRole="header">
               GODWIT
             </Text>
-            <Text style={styles.eyebrow}>
-              {isDetailsStep ? 'STEP 2 OF 2 · YOUR DETAILS' : 'STEP 1 OF 2 · CREATE ACCOUNT'}
-            </Text>
-            <Text style={styles.title}>
-              {isDetailsStep ? 'Finish Your Profile' : 'Join Godwit'}
-            </Text>
+            <AuthFlowSteps active={isDetailsStep ? 2 : 0} />
+            <Text style={styles.eyebrow}>{isDetailsStep ? 'YOUR DETAILS' : 'CREATE ACCOUNT'}</Text>
+            <Text style={styles.title}>{isDetailsStep ? 'Almost There' : 'Join Godwit'}</Text>
             <Text style={styles.subtitle}>
               {isDetailsStep
-                ? 'Your email is verified. Add your contact details to activate your Godwit account.'
-                : 'Enter your email address. We’ll verify it with a one-time link before setting up your account.'}
+                ? 'Your email is verified. Add your name and phone so your Godwit team can reach you.'
+                : 'No password. Enter your email and we’ll send a one-time link. Tapping it on this phone opens Godwit and continues automatically.'}
             </Text>
           </View>
 
@@ -239,7 +237,7 @@ export function SignUpScreen() {
                 </Text>
               ) : (
                 <Text style={styles.hint}>
-                  We’ll check availability and email you a passwordless verification link.
+                  Use the email you want Godwit to write to. We’ll check it, then send a link.
                 </Text>
               )}
 
@@ -264,7 +262,7 @@ export function SignUpScreen() {
                 {submitting ? (
                   <ActivityIndicator color={colors.primaryForeground} />
                 ) : (
-                  <Text style={styles.buttonLabel}>Continue</Text>
+                  <Text style={styles.buttonLabel}>Email Me a Link</Text>
                 )}
               </Pressable>
 

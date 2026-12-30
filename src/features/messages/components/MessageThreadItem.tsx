@@ -48,6 +48,7 @@ function MessageThreadItemView({
 }: MessageThreadItemProps) {
   const { width } = useWindowDimensions();
   const compact = width < 360;
+  const wide = width >= 768;
   const isClient = item.sender === 'client';
 
   const deleted = item.isDeleted ? (
@@ -79,7 +80,13 @@ function MessageThreadItemView({
     const status = item.deliveryStatus;
     return (
       <View style={styles.clientGroup}>
-        <View style={styles.clientColumn}>
+        <View
+          style={[
+            styles.clientColumn,
+            compact && styles.clientColumnCompact,
+            wide && styles.clientColumnWide,
+          ]}
+        >
           {deleted}
           {context}
           {attachments}
@@ -97,19 +104,22 @@ function MessageThreadItemView({
             </Text>
           )}
           {status === 'failed' ? (
-            <View style={styles.failedActions}>
+            <View style={styles.failedCard}>
+              <Text style={styles.failedTitle}>Message not sent</Text>
               {item.deliveryError ? (
                 <Text style={styles.failedDetail}>{item.deliveryError}</Text>
-              ) : null}
+              ) : (
+                <Text style={styles.failedDetail}>Check your connection, then try again.</Text>
+              )}
               <View style={styles.actionRow}>
                 {onRetryMessage ? (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Retry sending message"
                     onPress={() => onRetryMessage(item.id)}
-                    hitSlop={8}
+                    style={({ pressed }) => [styles.retryBtn, pressed && styles.pressed]}
                   >
-                    <Text style={styles.action}>Retry</Text>
+                    <Text style={styles.retryLabel}>Retry</Text>
                   </Pressable>
                 ) : null}
                 {onRemoveMessage ? (
@@ -117,9 +127,9 @@ function MessageThreadItemView({
                     accessibilityRole="button"
                     accessibilityLabel="Remove unsent message"
                     onPress={() => onRemoveMessage(item.id)}
-                    hitSlop={8}
+                    style={({ pressed }) => [styles.removeBtn, pressed && styles.pressed]}
                   >
-                    <Text style={styles.action}>Remove</Text>
+                    <Text style={styles.removeLabel}>Remove</Text>
                   </Pressable>
                 ) : null}
               </View>
@@ -136,7 +146,7 @@ function MessageThreadItemView({
         <MessageAvatar initials={item.senderInitials} compact={compact} />
       </View>
 
-      <View style={styles.bodyCol}>
+      <View style={[styles.bodyCol, wide && styles.bodyColWide]}>
         {deleted}
         {context}
         {item.text ? <MessageTextBubble text={item.text} sender="concierge" /> : null}
@@ -215,26 +225,61 @@ const styles = StyleSheet.create({
   failed: {
     color: '#8A4B32',
   },
-  failedActions: {
-    alignItems: 'flex-end',
-    gap: 4,
+  failedCard: {
+    alignSelf: 'stretch',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2C7B8',
+    backgroundColor: '#F8F1EB',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 6,
+  },
+  failedTitle: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 12,
+    color: '#8A4B32',
+    textAlign: 'right',
   },
   failedDetail: {
     fontFamily: fontFamily.manrope.regular,
-    fontSize: 11,
-    lineHeight: 15,
+    fontSize: 12,
+    lineHeight: 16,
     color: '#8A4B32',
     textAlign: 'right',
   },
   actionRow: {
     flexDirection: 'row',
-    gap: 16,
-    paddingVertical: 2,
+    justifyContent: 'flex-end',
+    gap: 8,
+    paddingTop: 2,
   },
-  action: {
+  retryBtn: {
+    borderRadius: 999,
+    backgroundColor: colors.forest,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  retryLabel: {
+    fontFamily: fontFamily.manrope.semibold,
+    fontSize: 12,
+    color: colors.primaryForeground,
+  },
+  removeBtn: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  removeLabel: {
     fontFamily: fontFamily.manrope.semibold,
     fontSize: 12,
     color: colors.forest,
+  },
+  pressed: {
+    opacity: 0.78,
   },
   row: {
     flexDirection: 'row',
@@ -252,6 +297,9 @@ const styles = StyleSheet.create({
     minWidth: 0,
     maxWidth: 420,
     gap: 8,
+  },
+  bodyColWide: {
+    maxWidth: 520,
   },
   metaBlock: {
     paddingTop: 2,
@@ -277,6 +325,12 @@ const styles = StyleSheet.create({
     maxWidth: '82%',
     gap: 4,
     alignItems: 'flex-end',
+  },
+  clientColumnCompact: {
+    maxWidth: '90%',
+  },
+  clientColumnWide: {
+    maxWidth: '68%',
   },
   clientMeta: {
     fontFamily: fontFamily.manrope.regular,

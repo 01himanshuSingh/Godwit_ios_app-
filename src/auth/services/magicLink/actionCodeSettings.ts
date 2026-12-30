@@ -17,14 +17,16 @@ function firebaseAuthDomain(): string {
  * - Register each Android package (dev / staging / production) on the same Firebase project
  *   the CRM uses, then rebuild the APK.
  */
-export function getMagicLinkActionCodeSettings(): ActionCodeSettings {
+export function getMagicLinkActionCodeSettings(
+  flow: 'signin' | 'signup' = 'signin',
+): ActionCodeSettings {
   const authDomain = firebaseAuthDomain();
   const androidPackageName = Constants.expoConfig?.android?.package?.trim();
   const iosBundleId = Constants.expoConfig?.ios?.bundleIdentifier?.trim();
 
   const settings: ActionCodeSettings = {
-    // Fallback / web continue URL (authorized domain). Mobile opens via App Link when package is set.
-    url: `https://${authDomain}/finishSignIn`,
+    // Authorized continue URL. `flow` tells the app whether to finish signup or sign-in.
+    url: `https://${authDomain}/finishSignIn?flow=${flow}`,
     handleCodeInApp: true,
   };
 

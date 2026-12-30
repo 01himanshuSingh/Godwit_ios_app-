@@ -34,7 +34,7 @@ function normalizeEmailOrThrow(email: string): string {
  */
 export async function sendMagicLink({ email }: SendMagicLinkInput): Promise<SendMagicLinkResult> {
   const normalized = normalizeEmailOrThrow(email);
-  const actionCodeSettings = getMagicLinkActionCodeSettings();
+  const actionCodeSettings = getMagicLinkActionCodeSettings('signin');
 
   try {
     await assertRegisteredClientEmail(email, normalized);
@@ -58,7 +58,7 @@ export async function sendSignupMagicLink({
   email,
 }: SendMagicLinkInput): Promise<SendMagicLinkResult> {
   const normalized = normalizeEmailOrThrow(email);
-  const actionCodeSettings = getMagicLinkActionCodeSettings();
+  const actionCodeSettings = getMagicLinkActionCodeSettings('signup');
 
   try {
     await checkClientSignupEmail(normalized);

@@ -130,11 +130,17 @@ describe('sendChatText', () => {
     await sendChatText(session, { messageId: 'm1', text: 'Why?', linkedContext });
     expect(mockStore.get(`${CONV}/messages/m1`)).toMatchObject({
       type: 'invoice_query',
-      linkedContext: { domain: 'invoice', entityId: 'i1', referenceCode: null, subtitle: null },
+      linkedContext: { domain: 'invoice', entityId: 'i1', referenceCode: null, title: 'Stay' },
     });
     expect(mockStore.get(CONV)).toMatchObject({
       lastMessageKind: 'invoice_query',
       lastMessageContextType: 'invoice',
+    });
+    expect(mockStore.get(`${CONV}/messages/m1`)?.linkedContext).toEqual({
+      domain: 'invoice',
+      entityId: 'i1',
+      referenceCode: null,
+      title: 'Stay',
     });
     await expect(
       sendChatText(session, {
@@ -143,6 +149,33 @@ describe('sendChatText', () => {
         linkedContext: { ...linkedContext, domain: 'ledger' },
       }),
     ).rejects.toThrow();
+  });
+
+  it('sends a sale question without undefined subtitle', async () => {
+    await sendChatText(session, {
+      messageId: 'm-sale',
+      text: 'Is the transfer included?',
+      linkedContext: {
+        domain: 'sale',
+        entityId: 'sale-1',
+        referenceCode: 'MO-1',
+        title: 'Le Meurice',
+      },
+    });
+    expect(mockStore.get(`${CONV}/messages/m-sale`)).toMatchObject({
+      type: 'sale_query',
+      linkedContext: {
+        domain: 'sale',
+        entityId: 'sale-1',
+        referenceCode: 'MO-1',
+        title: 'Le Meurice',
+      },
+    });
+    expect(mockStore.get(`${CONV}/messages/m-sale`)?.linkedContext).not.toHaveProperty('subtitle');
+    expect(mockStore.get(CONV)).toMatchObject({
+      lastMessageKind: 'sale_query',
+      lastMessageContextType: 'sale',
+    });
   });
 
   it('sends media in the CRM shape and rejects foreign paths', async () => {

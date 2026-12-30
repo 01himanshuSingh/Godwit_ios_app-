@@ -10,6 +10,7 @@ import {
   AppState,
   type AppStateStatus,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -20,6 +21,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AuthFlowSteps } from '@/auth/components/AuthFlowSteps';
 import { useAuth } from '@/auth/providers/AuthProvider';
 import { isFirebaseMagicLink } from '@/auth/services/magicLink/completeMagicLink';
 import { getResendCooldownUntil } from '@/auth/services/pendingAuthStorage';
@@ -33,6 +35,7 @@ export function CompleteMagicLinkScreen() {
   const {
     pendingAuth,
     pendingMagicLinkEmail,
+    pendingSignupUser,
     completeMagicLinkSignIn,
     resendMagicLinkEmail,
     clearPendingMagicLink,
@@ -40,8 +43,8 @@ export function CompleteMagicLinkScreen() {
     clearMagicLinkError,
   } = useAuth();
 
-  const isSignupMode = pendingAuth?.mode === 'signup';
-  const email = pendingAuth?.email ?? pendingMagicLinkEmail ?? '';
+  const isSignupMode = pendingAuth?.mode === 'signup' || Boolean(pendingSignupUser);
+  const email = pendingAuth?.email ?? pendingMagicLinkEmail ?? pendingSignupUser?.email ?? '';
   const [link, setLink] = useState('');
   const [focused, setFocused] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -49,6 +52,12 @@ export function CompleteMagicLinkScreen() {
   const [resendMessage, setResendMessage] = useState<string | null>(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (pendingSignupUser) {
+      router.replace('/(auth)/sign-up' as Href);
+    }
+  }, [pendingSignupUser, router]);
 
   // Track resend cooldown countdown
   useEffect(() => {
@@ -193,17 +202,19 @@ export function CompleteMagicLinkScreen() {
             <Text style={styles.brand} accessibilityRole="header">
               GODWIT
             </Text>
+            {isSignupMode ? <AuthFlowSteps active={1} /> : null}
             <Text style={styles.eyebrow}>
               {isSignupMode ? 'VERIFY YOUR EMAIL' : 'CHECK YOUR EMAIL'}
             </Text>
             <Text style={styles.title}>
-              {isSignupMode ? 'Confirm Your Email' : 'Complete Sign-In'}
+              {isSignupMode ? 'Check Your Inbox' : 'Complete Sign-In'}
             </Text>
             <Text style={styles.subtitle}>
-              We sent a {isSignupMode ? 'verification' : 'sign-in'} link to {email || 'your email'}.{' '}
+              We sent a {isSignupMode ? 'verification' : 'sign-in'} link to {email || 'your email'}.
+              Open that email on this phone and tap the link — Godwit will continue from there.
               {__DEV__
-                ? 'In Gmail, long-press the Sign in button and choose Copy link address (do NOT tap/open it in the browser, or the one-time code will be consumed).'
-                : `Open the email on this device and tap the ${isSignupMode ? 'verification' : 'sign-in'} link to continue.`}
+                ? ' In development, paste the full link below instead of opening it in a browser.'
+                : ''}
             </Text>
           </View>
 
@@ -264,9 +275,22 @@ export function CompleteMagicLinkScreen() {
             ) : (
               <Text style={styles.hint}>
                 Waiting for you to tap the {isSignupMode ? 'verification' : 'sign-in'} link in your
-                email…
+                email. Keep this app installed and this phone ready.
               </Text>
             )}
+
+            {Platform.OS === 'ios' && !__DEV__ ? (
+              <Pressable
+                style={styles.button}
+                onPress={() => {
+                  void Linking.openURL('message://').catch(() => undefined);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Open Mail"
+              >
+                <Text style={styles.buttonLabel}>Open Mail</Text>
+              </Pressable>
+            ) : null}
 
             <Pressable
               style={[
@@ -301,7 +325,11 @@ export function CompleteMagicLinkScreen() {
           {__DEV__ ? (
             <Text style={styles.footer}>Development handoff — paste replaces automatic open.</Text>
           ) : (
-            <Text style={styles.footer}>Private access for Godwit clients only.</Text>
+            <Text style={styles.footer}>
+              {isSignupMode
+                ? 'After you tap the link, Godwit opens and asks for your name and phone.'
+                : 'Private access for Godwit clients only.'}
+            </Text>
           )}
         </ScrollView>
       </KeyboardAvoidingView>

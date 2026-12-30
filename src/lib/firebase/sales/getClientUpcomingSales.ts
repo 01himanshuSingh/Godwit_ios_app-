@@ -612,12 +612,12 @@ function resolveStatusLabel(
   return 'Confirmed';
 }
 
-function mapSaleDoc(
-  docSnap: QueryDocumentSnapshot<DocumentData>,
-  adminId: string,
-  clientId: string,
+export function mapClientSaleTrip(
+  data: DocumentData,
+  opts: { adminId: string; clientId: string; saleId: string; documentPath: string },
 ): ClientSaleTrip {
-  const data = docSnap.data();
+  const adminId = opts.adminId;
+  const clientId = opts.clientId;
   const walkIn = asRecord(data.walkInModel) ?? {};
   const travelDateKey =
     toDateKey(walkIn.travelDateKey) ??
@@ -626,7 +626,7 @@ function mapSaleDoc(
     toDateKey(data.travelDateKey) ??
     toDateKey(data.travelDate);
 
-  const saleId = String(data.saleId || data.customerVisitId || docSnap.id).trim();
+  const saleId = String(data.saleId || data.customerVisitId || opts.saleId).trim();
   const services = Array.isArray(data.serviceModelList)
     ? (data.serviceModelList as DocumentData[])
     : [];
@@ -668,7 +668,7 @@ function mapSaleDoc(
     saleId,
     adminId: resolvedAdminId,
     clientId: resolvedClientId,
-    documentPath: docSnap.ref.path,
+    documentPath: opts.documentPath,
     travelDateKey,
     travelDateRaw,
     endDateKey: resolveEndDateKey(walkIn, data, travelDateKey),
@@ -692,6 +692,19 @@ function mapSaleDoc(
     statusLabel,
     raw: data,
   };
+}
+
+function mapSaleDoc(
+  docSnap: QueryDocumentSnapshot<DocumentData>,
+  adminId: string,
+  clientId: string,
+): ClientSaleTrip {
+  return mapClientSaleTrip(docSnap.data(), {
+    adminId,
+    clientId,
+    saleId: docSnap.id,
+    documentPath: docSnap.ref.path,
+  });
 }
 
 function sortByTravelDateAsc(a: ClientSaleTrip, b: ClientSaleTrip): number {

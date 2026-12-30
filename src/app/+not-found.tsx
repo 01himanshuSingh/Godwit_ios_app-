@@ -8,17 +8,12 @@ import { StyleSheet, Text, View } from 'react-native';
 import * as Linking from 'expo-linking';
 
 import { useAuth } from '@/auth/providers/AuthProvider';
+import { isFirebaseAuthDeepLink } from '@/auth/services/magicLink/authDeepLink';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
 function looksLikeMagicLink(url: string | null): boolean {
-  if (!url) return false;
-  return (
-    url.includes('__/auth') ||
-    url.includes('oobCode') ||
-    url.includes('mode=signIn') ||
-    url.includes('finishSignIn')
-  );
+  return Boolean(url && isFirebaseAuthDeepLink(url));
 }
 
 export default function NotFoundScreen() {
@@ -39,7 +34,7 @@ export default function NotFoundScreen() {
   }
 
   if (waiting) {
-    return <Redirect href="/(auth)/complete-login" />;
+    return <Redirect href="/(auth)/magic-link" />;
   }
 
   return (

@@ -22,7 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { APP_HEADER_HEIGHT } from '@/features/home/components/HomeHeader';
 import { useHomeTabBarScrollProps } from '@/features/home/tabBar/HomeTabBarVisibility';
 import { setChatVisible } from '@/features/messages/chatNavigation';
-import { MessageAvatar } from '@/features/messages/components/MessageAvatar';
+import { ChatScreenHeader } from '@/features/messages/components/ChatScreenHeader';
 import {
   MessageComposerBar,
   type MessageComposerHandle,
@@ -32,6 +32,7 @@ import {
   type MessageThreadListRef,
 } from '@/features/messages/components/MessageThreadCard';
 import { MessagesEmptyCard } from '@/features/messages/components/MessagesEmptyCard';
+import { SaleTripPickerSheet } from '@/features/messages/components/SaleTripPickerSheet';
 import { pickChatFiles } from '@/features/messages/data/pickChatFiles';
 import { useChatMessages } from '@/features/messages/hooks/useChatMessages';
 import { useChat } from '@/features/messages/providers/ChatProvider';
@@ -71,6 +72,7 @@ function MessagesContent() {
     memory,
     sendText,
     linkedContext,
+    attachLinkedContext,
     clearLinkedContext,
     retryMessage,
     removeMessage,
@@ -89,6 +91,7 @@ function MessagesContent() {
   const [unseenCount, setUnseenCount] = useState(0);
   const [files, setFiles] = useState(() => memory.getDraftFiles());
   const [attaching, setAttaching] = useState(false);
+  const [tripPickerOpen, setTripPickerOpen] = useState(false);
   const pickingRef = useRef(false);
 
   const active = focused && appActive;
@@ -97,8 +100,7 @@ function MessagesContent() {
   const archived = conversation?.status === 'archived';
 
   const compact = width < 360;
-  const pagePad = compact ? 12 : width >= 768 ? 32 : 16;
-  const headerTop = compact ? 10 : width >= 768 ? 20 : 14;
+  const pagePad = compact ? 10 : width >= 768 ? 24 : 12;
 
   const scrollToLatest = useCallback((animated = true) => {
     listRef.current?.scrollToEnd({ animated });
@@ -320,11 +322,18 @@ function MessagesContent() {
     team.find((member) => member.role === 'rm') ??
     team[0];
   const otherMembers = team.filter((member) => member !== primary);
-  const teamDescription = primary
-    ? `${primary.name || 'Your Relationship Manager'}${
-        otherMembers.length ? ` and ${otherMembers.length} more` : ''
-      }`
-    : 'Your Godwit travel team, one conversation away.';
+  const headerName = primary?.name?.trim() || 'Godwit';
+  const headerStatus = archived
+    ? 'This conversation is closed'
+    : offline
+      ? 'Offline · messages send when you reconnect'
+      : offlineSession
+        ? 'Reconnecting'
+        : conversation?.status === 'pending' && !primary
+          ? 'A team member will join shortly'
+          : otherMembers.length
+            ? `Godwit team · ${otherMembers.length + 1}`
+            : 'Your Godwit travel team';
 
   const initialLoading =
     chat.loading ||
@@ -392,7 +401,10 @@ function MessagesContent() {
         onScroll={tabScroll}
         scrollEventThrottle={tabBarScroll.scrollEventThrottle}
       >
-        <MessagesEmptyCard onSelectSuggestion={archived ? undefined : handleSuggestion} />
+        <MessagesEmptyCard
+          onSelectSuggestion={archived ? undefined : handleSuggestion}
+          onAskTrip={archived ? undefined : () => setTripPickerOpen(true)}
+        />
       </ScrollView>
     );
   } else {
@@ -447,37 +459,31 @@ function MessagesContent() {
 
   const content = (
     <>
-      <View style={[styles.inner, { paddingHorizontal: pagePad, paddingTop: headerTop }]}>
-        <View style={styles.header}>
-          <Text style={styles.title} accessibilityRole="header">
-            Messages
-          </Text>
-          <View style={styles.teamRow}>
-            {primary ? <MessageAvatar initials={primary.initials} compact /> : null}
-            <View style={styles.teamCopy}>
-              <Text style={styles.subtitle} numberOfLines={2}>
-                {teamDescription}
-              </Text>
-              {conversation?.status === 'pending' && !primary ? (
-                <Text style={styles.pending}>Godwit will assign a team member to assist you.</Text>
-              ) : null}
-            </View>
-          </View>
-        </View>
-
-        {chat.enabled && (offline || offlineSession) ? (
-          <View style={styles.offline} accessibilityLiveRegion="polite">
-            <Feather name="wifi-off" size={14} color={colors.fieldLabel} />
-            <Text style={styles.offlineText}>
-              {offline
-                ? 'You’re offline. Messages will send when you reconnect.'
-                : 'Reconnecting. Your messages will send shortly.'}
-            </Text>
-          </View>
-        ) : null}
+      <View style={[styles.inner, { paddingHorizontal: pagePad }]}>
+        <ChatScreenHeader
+          name={headerName}
+          status={headerStatus}
+          initials={primary?.initials}
+          extraCount={otherMembers.length}
+          offline={offline || offlineSession}
+        />
 
         {body}
       </View>
+
+      {chat.enabled && session ? (
+        <SaleTripPickerSheet
+          visible={tripPickerOpen}
+          adminId={session.adminId}
+          clientId={session.clientId}
+          offline={offline || offlineSession}
+          onClose={() => setTripPickerOpen(false)}
+          onSelect={(context) => {
+            attachLinkedContext(context);
+            setTripPickerOpen(false);
+          }}
+        />
+      ) : null}
 
       {chat.enabled ? (
         <MessageComposerBar
@@ -486,12 +492,17 @@ function MessagesContent() {
           onDraftChange={memory.setDraft}
           onSend={handleSend}
           onPressAttach={() => void handleAttach()}
+          onPressAskTrip={() => setTripPickerOpen(true)}
           attaching={attaching}
           files={files}
           onRemoveFile={handleRemoveFile}
           linkedContext={linkedContext}
           onRemoveContext={clearLinkedContext}
           keyboardOpen={keyboardOpen}
+          onComposerGrow={() => {
+            if (!atBottomRef.current) return;
+            requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
+          }}
           disabled={composerDisabled}
           disabledMessage={disabledMessage}
           maxLength={CHAT_MAX_TEXT_LENGTH}
@@ -500,6 +511,8 @@ function MessagesContent() {
     </>
   );
 
+  // iOS overlays the keyboard, so the thread and composer lift together.
+  // Android already resizes the window through softwareKeyboardLayoutMode.
   if (Platform.OS === 'ios') {
     return (
       <KeyboardAvoidingView
@@ -522,61 +535,17 @@ const styles = StyleSheet.create({
   },
   inner: {
     flex: 1,
+    minHeight: 0,
     width: '100%',
     maxWidth: 664,
     alignSelf: 'center',
-    paddingBottom: 4,
-    gap: 12,
-  },
-  header: {
-    paddingHorizontal: 4,
-    gap: 6,
-  },
-  title: {
-    fontFamily: fontFamily.cormorant.regular,
-    fontSize: 28,
-    lineHeight: 34,
-    color: colors.forest,
-  },
-  teamRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    paddingTop: 2,
+    paddingBottom: 2,
     gap: 8,
-  },
-  teamCopy: {
-    flex: 1,
-    minWidth: 0,
-  },
-  subtitle: {
-    fontFamily: fontFamily.manrope.regular,
-    fontSize: 13,
-    lineHeight: 18,
-    color: colors.muted,
-  },
-  pending: {
-    fontFamily: fontFamily.manrope.regular,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.muted,
-  },
-  offline: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    borderRadius: 12,
-    backgroundColor: '#F3EBDD',
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  offlineText: {
-    flex: 1,
-    fontFamily: fontFamily.manrope.regular,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.fieldLabel,
   },
   center: {
     flex: 1,
+    minHeight: 0,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
@@ -597,6 +566,7 @@ const styles = StyleSheet.create({
   },
   thread: {
     flex: 1,
+    minHeight: 0,
     gap: 8,
   },
   jumpButton: {

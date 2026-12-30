@@ -20,25 +20,32 @@ export function MessageTextBubble({ text, sender = 'concierge' }: MessageTextBub
 
 const styles = StyleSheet.create({
   bubble: {
-    borderRadius: 16,
-    paddingHorizontal: 15,
-    paddingVertical: 12,
+    maxWidth: '100%',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
   },
   bubbleConcierge: {
+    alignSelf: 'flex-start',
+    borderTopLeftRadius: 6,
+    borderTopRightRadius: 18,
+    borderBottomRightRadius: 18,
+    borderBottomLeftRadius: 18,
     backgroundColor: '#F7F6F4',
-    shadowColor: '#1B2915',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    elevation: 1,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(27, 41, 21, 0.06)',
   },
   bubbleClient: {
+    alignSelf: 'flex-end',
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 6,
+    borderBottomRightRadius: 18,
+    borderBottomLeftRadius: 18,
     backgroundColor: colors.forest,
   },
   text: {
     fontFamily: fontFamily.manrope.regular,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 15,
+    lineHeight: 21,
   },
   textConcierge: {
     color: colors.forest,

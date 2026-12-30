@@ -109,6 +109,15 @@ describe('chat outbox', () => {
     expect(await readChatOutbox(session)).toEqual([]);
   });
 
+  it('keeps a linked sale on the stored queue entry', async () => {
+    const item = await enqueueChatText(session, 'Is breakfast included?', {
+      linkedContext: context,
+    });
+    expect(await readChatOutbox(session)).toEqual([
+      expect.objectContaining({ messageId: item.messageId, linkedContext: context }),
+    ]);
+  });
+
   it('keeps messages while the device is offline', async () => {
     fetchNet.mockResolvedValue({ isConnected: false });
     await enqueueChatText(session, 'one');

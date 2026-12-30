@@ -142,8 +142,8 @@ export function MessageThreadCard({
           hitSlop={8}
           style={styles.olderButton}
         >
-          <Text style={styles.olderText}>
-            {olderError ? 'Couldn’t Load Older Messages. Try Again' : 'Load Older Messages'}
+          <Text style={[styles.olderText, olderError && styles.olderError]}>
+            {olderError ? 'Couldn’t load older messages. Try again' : 'Load older messages'}
           </Text>
         </Pressable>
       )}
@@ -178,19 +178,20 @@ export function MessageThreadCard({
 const styles = StyleSheet.create({
   canvas: {
     flex: 1,
+    minHeight: 0,
     width: '100%',
     maxWidth: 600,
     alignSelf: 'center',
-    borderRadius: 20,
+    borderRadius: 16,
     backgroundColor: '#E3E0D9',
     overflow: 'hidden',
   },
   canvasCompact: {
-    borderRadius: 16,
+    borderRadius: 14,
   },
   content: {
-    paddingHorizontal: 14,
-    paddingVertical: 18,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
   },
   contentCompact: {
     paddingHorizontal: 11,
@@ -225,5 +226,8 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.manrope.medium,
     fontSize: 12,
     color: colors.forest,
+  },
+  olderError: {
+    color: '#8A4B32',
   },
 });

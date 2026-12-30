@@ -622,11 +622,8 @@ export async function sendChatMessage(
             domain: context.domain,
             entityId: context.entityId,
             referenceCode: context.referenceCode || null,
-            serviceType: null,
             title: context.title,
-            subtitle: context.subtitle || null,
-            statusBadge: null,
-            amountLabel: null,
+            ...(context.subtitle ? { subtitle: context.subtitle } : {}),
           }
         : null,
       invoiceDetailCard: null,

@@ -93,6 +93,8 @@ type ChatContextValue = ChatData & {
   /** Queue a message. The pending linked record is attached and then cleared. */
   sendText: (text: string, files?: readonly ChatPickedFile[]) => Promise<void>;
   linkedContext: ChatLinkedContext | null;
+  /** Attach a record to the next message without leaving Messages. */
+  attachLinkedContext: (context: ChatLinkedContext) => void;
   clearLinkedContext: () => void;
   retryMessage: (messageId: string) => Promise<void>;
   removeMessage: (messageId: string) => Promise<void>;
@@ -124,6 +126,7 @@ const ChatContext = createContext<ChatContextValue>({
   memory: createChatMemory(),
   sendText: noopAsync,
   linkedContext: null,
+  attachLinkedContext: noop,
   clearLinkedContext: noop,
   retryMessage: noopAsync,
   removeMessage: noopAsync,
@@ -674,8 +677,28 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const clearLinkedContext = useCallback(() => setLinked(null), []);
 
+  // Drop the chip when the signed-in client changes, including a later return to the old account.
+  const [linkedOwner, setLinkedOwner] = useState(identity);
+  if (linkedOwner !== identity) {
+    setLinkedOwner(identity);
+    setLinked(null);
+  }
+
   const blocked = visible.errorKind === 'permission' || visible.errorKind === 'auth';
   const canAsk = isChatEnabled && Boolean(identity) && !archived && !blocked;
+
+  const attachLinkedContext = useCallback(
+    (context: ChatLinkedContext) => {
+      if (!canAsk || !identity) return;
+      try {
+        setLinked({ owner: identity, context: validateChatContext(context) });
+      } catch (error) {
+        logChatError('ask', error);
+        setLinked(null);
+      }
+    },
+    [canAsk, identity],
+  );
   const askGodwit = useMemo<AskGodwit | null>(() => {
     if (!canAsk || !identity) return null;
     return {
@@ -738,6 +761,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       memory,
       sendText,
       linkedContext,
+      attachLinkedContext,
       clearLinkedContext,
       retryMessage,
       removeMessage,
@@ -752,6 +776,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       memory,
       sendText,
       linkedContext,
+      attachLinkedContext,
       clearLinkedContext,
       retryMessage,
       removeMessage,

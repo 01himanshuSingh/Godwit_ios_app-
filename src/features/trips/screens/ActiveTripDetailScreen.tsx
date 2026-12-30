@@ -27,6 +27,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { HOME_TAB_BAR_CONTENT_HEIGHT } from '@/features/home/components/HomeTabBar';
 import { AskGodwitButton } from '@/features/messages/components/AskGodwitButton';
+import { saleChatContext } from '@/features/messages/data/saleChatContext';
 import { AirActiveTripBody } from '@/features/trips/air/AirActiveTripBody';
 import { ChauffeurActiveTripBody } from '@/features/trips/chauffeur/ChauffeurActiveTripBody';
 import { GenericActiveTripBody } from '@/features/trips/components/GenericActiveTripBody';
@@ -40,6 +41,7 @@ import { PrivateJetActiveTripBody } from '@/features/trips/private-jet/PrivateJe
 import { VipActiveTripBody } from '@/features/trips/vip/VipActiveTripBody';
 import { YachtActiveTripBody } from '@/features/trips/yacht/YachtActiveTripBody';
 import { getClientSaleActiveTripDetailSafe } from '@/lib/firebase/sales/getActiveTripDetail';
+import { mapClientSaleTrip } from '@/lib/firebase/sales/getClientUpcomingSales';
 import { mapTripsLoadErrorToMessage } from '@/lib/firebase/sales/mapTripsLoadError';
 import { isScreenBooting, ScreenBootLoader } from '@/ui/loading';
 import { colors } from '@/ui/tokens/colors';
@@ -226,13 +228,14 @@ export function ActiveTripDetailScreen({ adminId, clientId, saleId }: ActiveTrip
             <AskGodwitButton
               adminId={scopedAdminId}
               clientId={scopedClientId}
-              context={{
-                domain: 'sale',
-                entityId: detail.saleId || scopedSaleId,
-                referenceCode: detail.confirmationNo ?? '',
-                title: detail.title || detail.serviceTypeLabel || 'Trip',
-                subtitle: detail.subtitle || detail.serviceTypeLabel || undefined,
-              }}
+              context={saleChatContext(
+                mapClientSaleTrip(detail.raw, {
+                  adminId: scopedAdminId,
+                  clientId: scopedClientId,
+                  saleId: detail.saleId || scopedSaleId,
+                  documentPath: detail.documentPath,
+                }),
+              )}
             />
           </>
         ) : null}
