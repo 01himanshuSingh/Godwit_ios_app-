@@ -1,6 +1,9 @@
 /**
  * After Firebase Auth, prove mobile entitlement via `app_users/{uid}`.
  *
+ * Sign-in: missing `app_users` → "No Godwit client account found." (sign-out).
+ * Sign-up: never show that message — account is still being created/provisioned.
+ *
  * Dev-only fallback: if the doc is missing and CRM email lookup finds a client,
  * allow access so Expo Go magic-link can be tested before provisioning exists.
  * Production must rely on provisioned `app_users` + security rules.
@@ -14,6 +17,12 @@ import { getClientByEmailOnly } from '@/lib/firebase/testing/getClientByEmail';
 import { env } from '@/config/env';
 
 import type { AppUserProfile, AppUserStatus } from './appUserTypes';
+
+export type ClientAccessIntent = 'signin' | 'signup';
+
+export const SIGN_IN_NO_CLIENT_MESSAGE = 'No Godwit client account found.';
+export const SIGNUP_ACCOUNT_SETUP_MESSAGE =
+  'We are still setting up your account. Please try again in a moment.';
 
 function readString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -38,7 +47,15 @@ async function denyAndSignOut(message: string): Promise<never> {
   throw new Error(message);
 }
 
-export async function validateClientAccess(uid: string): Promise<AppUserProfile> {
+async function denySignupKeepSession(message: string): Promise<never> {
+  throw new Error(message);
+}
+
+export async function validateClientAccess(
+  uid: string,
+  options?: { intent?: ClientAccessIntent },
+): Promise<AppUserProfile> {
+  const intent: ClientAccessIntent = options?.intent === 'signup' ? 'signup' : 'signin';
   const auth = getFirebaseAuth();
   // Force token refresh so custom claims ({ role, clientId, adminId }) are active for Firestore Rules.
   await auth.currentUser?.getIdTokenResult(true);
@@ -61,7 +78,10 @@ export async function validateClientAccess(uid: string): Promise<AppUserProfile>
       await denyAndSignOut('Your account does not have mobile app access.');
     }
     if (!clientId || !adminId) {
-      await denyAndSignOut('No Godwit client account found.');
+      if (intent === 'signup') {
+        await denySignupKeepSession(SIGNUP_ACCOUNT_SETUP_MESSAGE);
+      }
+      await denyAndSignOut(SIGN_IN_NO_CLIENT_MESSAGE);
     }
 
     // Record login timestamp (non-blocking).
@@ -78,12 +98,17 @@ export async function validateClientAccess(uid: string): Promise<AppUserProfile>
     };
   }
 
+  // Signup: client / app_users are not ready yet. Keep the verified Firebase session.
+  if (intent === 'signup') {
+    await denySignupKeepSession(SIGNUP_ACCOUNT_SETUP_MESSAGE);
+  }
+
   if (!allowCrmEmailFallback()) {
-    await denyAndSignOut('No Godwit client account found.');
+    await denyAndSignOut(SIGN_IN_NO_CLIENT_MESSAGE);
   }
 
   if (!email.includes('@')) {
-    await denyAndSignOut('No Godwit client account found.');
+    await denyAndSignOut(SIGN_IN_NO_CLIENT_MESSAGE);
   }
 
   console.warn(
@@ -106,5 +131,9 @@ export async function validateClientAccess(uid: string): Promise<AppUserProfile>
     };
   }
 
-  return await denyAndSignOut('No Godwit client account found.');
+  return await denyAndSignOut(SIGN_IN_NO_CLIENT_MESSAGE);
+}
+
+export function isSignInNoClientMessage(message: string | null | undefined): boolean {
+  return Boolean(message && /no godwit client/i.test(message));
 }

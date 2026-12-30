@@ -17,8 +17,14 @@ const WAIT_MS = 12_000;
 export function MagicLinkLandingScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { pendingAuth, pendingSignupUser, session, magicLinkError, clearMagicLinkError } =
-    useAuth();
+  const {
+    pendingAuth,
+    pendingSignupUser,
+    session,
+    magicLinkError,
+    magicLinkVerifying,
+    clearMagicLinkError,
+  } = useAuth();
   const isSignup = pendingAuth?.mode === 'signup' || Boolean(pendingSignupUser);
   const [timedOut, setTimedOut] = useState(false);
 
@@ -37,8 +43,8 @@ export function MagicLinkLandingScreen() {
     return () => clearTimeout(timer);
   }, []);
 
-  const stuck = timedOut && !pendingSignupUser && !session?.clientId;
-  const errorText = magicLinkError;
+  const stuck = timedOut && !pendingSignupUser && !session?.clientId && !magicLinkVerifying;
+  const errorText = magicLinkVerifying ? null : magicLinkError;
 
   return (
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom + 24 }]}>

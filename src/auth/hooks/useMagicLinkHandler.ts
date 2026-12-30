@@ -1,16 +1,25 @@
 import * as Linking from 'expo-linking';
 import { useEffect, useRef } from 'react';
 
-import { isFirebaseAuthDeepLink } from '@/auth/services/magicLink/authDeepLink';
 import {
   completeMagicLink,
-  isFirebaseMagicLink,
+  isAlreadyUsedMagicLinkError,
+  resumeSignupIfAlreadyVerified,
   verifyMagicLinkForSignup,
   type VerifySignupMagicLinkResult,
 } from '@/auth/services/magicLink/completeMagicLink';
 import {
+  beginMagicLinkConsume,
+  finishMagicLinkConsume,
+} from '@/auth/services/magicLink/magicLinkConsume';
+import {
+  isConsumableEmailSignInLink,
+  isSignupMagicLinkUrl,
+} from '@/auth/services/magicLink/magicLinkUrl';
+import {
   getPendingAuth,
   isPendingAuthFresh,
+  isPendingSignupVerified,
   type PendingAuth,
 } from '@/auth/services/pendingAuthStorage';
 
@@ -18,20 +27,12 @@ import {
  * When the user taps the Firebase sign-in/verification link in email, Android/iOS opens the app
  * with that URL. Complete Firebase Auth (+ client entitlement for sign-in, or Step 3 handoff for sign-up).
  */
-function isMagicLinkUrl(url: string): boolean {
-  if (isFirebaseMagicLink(url)) {
-    return true;
-  }
-  const parsed = Linking.parse(url);
-  const path = `${parsed.path ?? ''} ${url}`;
-  return isFirebaseAuthDeepLink(path) || path.includes('magic-link');
-}
-
 type UseMagicLinkHandlerOptions = {
   email: string | null;
   onSuccess?: () => void;
   onSignupVerified?: (result: VerifySignupMagicLinkResult) => void;
   onError?: (error: Error) => void;
+  onVerifyingChange?: (verifying: boolean) => void;
 };
 
 export function useMagicLinkHandler({
@@ -39,16 +40,29 @@ export function useMagicLinkHandler({
   onSuccess,
   onSignupVerified,
   onError,
+  onVerifyingChange,
 }: UseMagicLinkHandlerOptions): void {
   const emailRef = useRef(email);
-  const handlingUrlRef = useRef<string | null>(null);
+  const onSuccessRef = useRef(onSuccess);
+  const onSignupVerifiedRef = useRef(onSignupVerified);
+  const onErrorRef = useRef(onError);
+  const onVerifyingChangeRef = useRef(onVerifyingChange);
 
   useEffect(() => {
     emailRef.current = email;
   }, [email]);
 
   useEffect(() => {
-    async function resolvePending(): Promise<{ email: string | null; mode: PendingAuth['mode'] }> {
+    onSuccessRef.current = onSuccess;
+    onSignupVerifiedRef.current = onSignupVerified;
+    onErrorRef.current = onError;
+    onVerifyingChangeRef.current = onVerifyingChange;
+  }, [onError, onSignupVerified, onSuccess, onVerifyingChange]);
+
+  useEffect(() => {
+    async function resolvePending(
+      url: string,
+    ): Promise<{ email: string | null; mode: PendingAuth['mode'] }> {
       const fresh = await isPendingAuthFresh();
       if (fresh?.email) {
         return { email: fresh.email, mode: fresh.mode };
@@ -57,22 +71,50 @@ export function useMagicLinkHandler({
       if (pending?.email) {
         return { email: pending.email, mode: pending.mode };
       }
+      if ((await isPendingSignupVerified()) || isSignupMagicLinkUrl(url)) {
+        return { email: emailRef.current, mode: 'signup' };
+      }
       return { email: emailRef.current, mode: 'signin' };
     }
 
+    async function recoverSignupIfAlreadySignedIn(
+      emailHint: string | null,
+    ): Promise<VerifySignupMagicLinkResult | null> {
+      if (!emailHint?.includes('@')) {
+        return null;
+      }
+      return resumeSignupIfAlreadyVerified(emailHint);
+    }
+
     async function handleUrl(url: string) {
-      if (!url || !isMagicLinkUrl(url)) {
+      if (!url) {
         return;
       }
-      if (handlingUrlRef.current === url) {
+
+      // Continue URLs such as /finishSignIn?flow=signup only route the app.
+      // They are not Firebase action links and must not be consumed.
+      if (!isConsumableEmailSignInLink(url)) {
         return;
       }
-      handlingUrlRef.current = url;
+
+      if (beginMagicLinkConsume(url) === 'duplicate') {
+        const pending = await resolvePending(url);
+        if (pending.mode === 'signup') {
+          const recovered = await recoverSignupIfAlreadySignedIn(pending.email);
+          if (recovered) {
+            onSignupVerifiedRef.current?.(recovered);
+          }
+        }
+        return;
+      }
+
+      onVerifyingChangeRef.current?.(true);
+      let consumed = false;
 
       try {
-        const { email: resolvedEmail, mode } = await resolvePending();
+        const { email: resolvedEmail, mode } = await resolvePending(url);
         if (!resolvedEmail) {
-          onError?.(
+          onErrorRef.current?.(
             new Error(
               'Open Godwit, enter the same email, request a new link, then tap the email on this phone.',
             ),
@@ -85,15 +127,30 @@ export function useMagicLinkHandler({
             email: resolvedEmail,
             linkUrl: url,
           });
-          onSignupVerified?.(verified);
+          consumed = true;
+          onSignupVerifiedRef.current?.(verified);
         } else {
           await completeMagicLink({ email: resolvedEmail, linkUrl: url });
-          onSuccess?.();
+          consumed = true;
+          onSuccessRef.current?.();
         }
       } catch (err) {
-        onError?.(err instanceof Error ? err : new Error(String(err)));
+        const error = err instanceof Error ? err : new Error(String(err));
+        if (isAlreadyUsedMagicLinkError(error)) {
+          consumed = true;
+          const pending = await resolvePending(url);
+          if (pending.mode === 'signup') {
+            const recovered = await recoverSignupIfAlreadySignedIn(pending.email);
+            if (recovered) {
+              onSignupVerifiedRef.current?.(recovered);
+              return;
+            }
+          }
+        }
+        onErrorRef.current?.(error);
       } finally {
-        handlingUrlRef.current = null;
+        finishMagicLinkConsume(url, consumed);
+        onVerifyingChangeRef.current?.(false);
       }
     }
 
@@ -108,5 +165,5 @@ export function useMagicLinkHandler({
     });
 
     return () => subscription.remove();
-  }, [onError, onSignupVerified, onSuccess]);
+  }, []);
 }

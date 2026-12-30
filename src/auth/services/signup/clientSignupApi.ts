@@ -32,7 +32,9 @@ export type RegisterClientAccountResponse = {
 export type MyRegistrationStatusResponse = {
   ok?: boolean;
   registered?: boolean;
+  provisioned?: boolean;
   registrationStatus?: string;
+  appUserStatus?: string | null;
   adminId?: string;
   clientId?: string;
   email?: string;
@@ -97,6 +99,10 @@ export function mapSignupCallableError(error: unknown, fallback: string): string
     lower.includes('timed out')
   ) {
     return 'Connection issue right now. Check your internet and try again.';
+  }
+
+  if (/no godwit client/i.test(cleanMessage)) {
+    return 'We are still setting up your account. Please try again in a moment.';
   }
 
   return cleanMessage || fallback;

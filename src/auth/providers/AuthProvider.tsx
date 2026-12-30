@@ -1,12 +1,21 @@
 import NetInfo from '@react-native-community/netinfo';
 import type { ReactNode } from 'react';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { AppState } from 'react-native';
 
 import { useMagicLinkHandler } from '@/auth/hooks/useMagicLinkHandler';
 import {
   completeMagicLink,
   establishClientSessionFromUser,
+  isAlreadyUsedMagicLinkError,
   verifyMagicLinkForSignup,
   type VerifySignupMagicLinkResult,
 } from '@/auth/services/magicLink/completeMagicLink';
@@ -23,12 +32,14 @@ import {
   getMyRegistrationStatus,
   registerClientAccount,
 } from '@/auth/services/signup/clientSignupApi';
+import { isSignInNoClientMessage, SIGNUP_ACCOUNT_SETUP_MESSAGE } from '@/lib/firebase/appUsers';
 import { signInWithClientEmail } from '@/auth/services/testing/signInWithClientEmail';
 import { prepareChatSignOut } from '@/features/messages/chatLifecycle';
 import {
   getFirebaseAuth,
   signOutFirebaseUser,
   subscribeFirebaseAuthState,
+  type User,
 } from '@/lib/firebase/firebaseAuth';
 import { isFirebaseNetworkError } from '@/lib/firebase/networkError';
 import {
@@ -76,6 +87,7 @@ type AuthContextValue = {
   signInWithTestingEmail: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
   magicLinkError: string | null;
+  magicLinkVerifying: boolean;
   clearMagicLinkError: () => void;
 };
 
@@ -86,6 +98,48 @@ type AuthProviderProps = {
 };
 
 const REVALIDATE_RETRY_MS = 15_000;
+const SIGNUP_PROVISION_ATTEMPTS = 12;
+const SIGNUP_PROVISION_DELAY_MS = 500;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Wait for onClientCreated → app_users before opening a signup session. */
+function isRetryableSignupSetupError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return message === SIGNUP_ACCOUNT_SETUP_MESSAGE || isSignInNoClientMessage(message);
+}
+
+async function waitForSignupClientSession(user: User) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < SIGNUP_PROVISION_ATTEMPTS; attempt += 1) {
+    try {
+      return await establishClientSessionFromUser(user, { intent: 'signup' });
+    } catch (error) {
+      lastError = error;
+      if (!isRetryableSignupSetupError(error) || attempt === SIGNUP_PROVISION_ATTEMPTS - 1) {
+        break;
+      }
+      await sleep(SIGNUP_PROVISION_DELAY_MS);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(SIGNUP_ACCOUNT_SETUP_MESSAGE);
+}
+
+function isSignupProvisioned(status: {
+  provisioned?: boolean;
+  clientId?: string;
+  adminId?: string;
+  appUserStatus?: string | null;
+}): boolean {
+  return Boolean(
+    status.provisioned &&
+    status.clientId &&
+    status.adminId &&
+    (status.appUserStatus == null || status.appUserStatus === 'active'),
+  );
+}
 
 /** The session saved by an earlier successful check for this same Firebase user. */
 async function getRestorableSession(uid: string): Promise<AuthSession | null> {
@@ -114,8 +168,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [pendingMagicLinkEmail, setPendingMagicLinkEmail] = useState<string | null>(null);
   const [pendingSignupUser, setPendingSignupUser] = useState<PendingSignupUser | null>(null);
   const [magicLinkError, setMagicLinkError] = useState<string | null>(null);
+  const [magicLinkVerifying, setMagicLinkVerifying] = useState(false);
+  const pendingSignupUserRef = useRef<PendingSignupUser | null>(null);
   /** UID of a session restored offline that still needs an online access check. */
   const [unverifiedUid, setUnverifiedUid] = useState<string | null>(null);
+
+  useEffect(() => {
+    pendingSignupUserRef.current = pendingSignupUser;
+  }, [pendingSignupUser]);
 
   useEffect(() => {
     let cancelled = false;
@@ -145,10 +205,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
               let alreadyActive = false;
               try {
                 const status = await getMyRegistrationStatus();
-                alreadyActive = Boolean(
-                  status.registered ||
-                  (status.registrationStatus === 'active' && status.clientId && status.adminId),
-                );
+                // `registered` alone is not enough — client doc can exist before app_users.
+                alreadyActive = isSignupProvisioned(status);
               } catch {
                 alreadyActive = false;
               }
@@ -164,13 +222,16 @@ export function AuthProvider({ children }: AuthProviderProps) {
                   setSession(null);
                   setPendingSignupUser({ uid: user.uid, email: verifiedEmail });
                   setMagicLinkError(null);
+                  setMagicLinkVerifying(false);
                 }
                 return;
               }
             }
 
             try {
-              const result = await establishClientSessionFromUser(user);
+              const result = isSignupInProgress
+                ? await waitForSignupClientSession(user)
+                : await establishClientSessionFromUser(user, { intent: 'signin' });
               if (!cancelled) {
                 setSession(result.session);
                 setPendingSignupUser(null);
@@ -192,12 +253,27 @@ export function AuthProvider({ children }: AuthProviderProps) {
                 }
                 return;
               }
+              const message = error instanceof Error ? error.message : String(error);
+              if (isSignupInProgress) {
+                const verifiedEmail = (user.email || freshPending?.email || rawPending?.email || '')
+                  .trim()
+                  .toLowerCase();
+                await markPendingSignupVerified(verifiedEmail);
+                await clearStoredSession();
+                await clearActiveClientProfile();
+                if (!cancelled) {
+                  setSession(null);
+                  setPendingSignupUser({ uid: user.uid, email: verifiedEmail });
+                  setMagicLinkError(isSignInNoClientMessage(message) ? null : message);
+                }
+                return;
+              }
               await clearStoredSession();
               await clearActiveClientProfile();
               if (!cancelled) {
                 setSession(null);
                 setPendingSignupUser(null);
-                setMagicLinkError(error instanceof Error ? error.message : String(error));
+                setMagicLinkError(message);
               }
             }
             return;
@@ -304,10 +380,23 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const handleDeepLinkSignupVerified = useCallback((result: VerifySignupMagicLinkResult) => {
     setPendingSignupUser({ uid: result.uid, email: result.email });
     setMagicLinkError(null);
+    setMagicLinkVerifying(false);
   }, []);
 
   const handleDeepLinkError = useCallback((error: Error) => {
+    // A duplicate consume after a successful signup verify must not flash an error.
+    if (pendingSignupUserRef.current && isAlreadyUsedMagicLinkError(error)) {
+      return;
+    }
     setMagicLinkError(error.message);
+    setMagicLinkVerifying(false);
+  }, []);
+
+  const handleMagicLinkVerifyingChange = useCallback((verifying: boolean) => {
+    setMagicLinkVerifying(verifying);
+    if (verifying) {
+      setMagicLinkError(null);
+    }
   }, []);
 
   useMagicLinkHandler({
@@ -315,6 +404,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     onSuccess: handleDeepLinkSuccess,
     onSignupVerified: handleDeepLinkSignupVerified,
     onError: handleDeepLinkError,
+    onVerifyingChange: handleMagicLinkVerifyingChange,
   });
 
   const sendMagicLinkEmail = useCallback(async (email: string) => {
@@ -373,7 +463,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
         return { nextStep: 'home' };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (/expired|already used|Request a new link/i.test(message)) {
+        const signupAlreadyVerified =
+          pending?.mode === 'signup' &&
+          ((await isPendingSignupVerified()) || Boolean(getFirebaseAuth().currentUser));
+        if (/expired|already used|Request a new link/i.test(message) && !signupAlreadyVerified) {
           await clearPendingAuth();
           setPendingAuth(null);
           setPendingMagicLinkEmail(null);
@@ -402,7 +495,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
     // Force token refresh so custom claims provisioned by `registerClientAccount` are active.
     await currentUser.getIdTokenResult(true);
-    const result = await establishClientSessionFromUser(currentUser);
+    // `registerClientAccount` writes the CRM client first; app_users arrives from onClientCreated.
+    const result = await waitForSignupClientSession(currentUser);
 
     setSession(result.session);
     setPendingSignupUser(null);
@@ -485,6 +579,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       signInWithTestingEmail,
       signOut,
       magicLinkError,
+      magicLinkVerifying,
       clearMagicLinkError,
     }),
     [
@@ -503,6 +598,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       signInWithTestingEmail,
       signOut,
       magicLinkError,
+      magicLinkVerifying,
       clearMagicLinkError,
     ],
   );

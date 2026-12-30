@@ -1,7 +1,9 @@
+import { isConsumableEmailSignInLink } from '@/auth/services/magicLink/magicLinkUrl';
 import { clearPendingAuth, markPendingSignupVerified } from '@/auth/services/pendingAuthStorage';
-import { validateClientAccess } from '@/lib/firebase/appUsers';
+import { validateClientAccess, type ClientAccessIntent } from '@/lib/firebase/appUsers';
 import {
   checkIsFirebaseEmailSignInLink,
+  getFirebaseAuth,
   signInWithFirebaseEmailLink,
   type User,
 } from '@/lib/firebase/firebaseAuth';
@@ -63,8 +65,25 @@ function mapFirebaseAuthError(error: unknown): Error {
   return new Error(message || 'Sign-in failed.');
 }
 
-export async function establishClientSessionFromUser(user: User): Promise<CompleteMagicLinkResult> {
-  const profile = await validateClientAccess(user.uid);
+export function isAlreadyUsedMagicLinkError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /expired|already used|Request a new link/i.test(message);
+}
+
+function currentUserMatchingEmail(email: string): User | null {
+  const user = getFirebaseAuth().currentUser;
+  const currentEmail = user?.email?.trim().toLowerCase() || '';
+  if (!user || !currentEmail || currentEmail !== email) {
+    return null;
+  }
+  return user;
+}
+
+export async function establishClientSessionFromUser(
+  user: User,
+  options?: { intent?: ClientAccessIntent },
+): Promise<CompleteMagicLinkResult> {
+  const profile = await validateClientAccess(user.uid, { intent: options?.intent ?? 'signin' });
 
   await setActiveClientProfile({
     clientId: profile.clientId,
@@ -103,15 +122,25 @@ export async function completeMagicLink({
   if (!link) {
     throw new Error('Open the sign-in link from your email in this app.');
   }
-  if (!checkIsFirebaseEmailSignInLink(link)) {
+  if (!isConsumableEmailSignInLink(link) && !checkIsFirebaseEmailSignInLink(link)) {
     throw new Error('Invalid Firebase sign-in link.');
+  }
+
+  const existing = currentUserMatchingEmail(normalizedEmail);
+  if (existing) {
+    return establishClientSessionFromUser(existing);
   }
 
   try {
     const credential = await signInWithFirebaseEmailLink(normalizedEmail, link);
     return await establishClientSessionFromUser(credential.user);
   } catch (error) {
-    throw mapFirebaseAuthError(error);
+    const mapped = mapFirebaseAuthError(error);
+    const recovered = currentUserMatchingEmail(normalizedEmail);
+    if (recovered && isAlreadyUsedMagicLinkError(mapped)) {
+      return establishClientSessionFromUser(recovered);
+    }
+    throw mapped;
   }
 }
 
@@ -132,8 +161,19 @@ export async function verifyMagicLinkForSignup({
   if (!link) {
     throw new Error('Open the verification link from your email in this app.');
   }
-  if (!checkIsFirebaseEmailSignInLink(link)) {
+  if (!isConsumableEmailSignInLink(link) && !checkIsFirebaseEmailSignInLink(link)) {
     throw new Error('Invalid Firebase verification link.');
+  }
+
+  const existing = currentUserMatchingEmail(normalizedEmail);
+  if (existing) {
+    const verifiedEmail = existing.email?.trim().toLowerCase() || normalizedEmail;
+    await markPendingSignupVerified(verifiedEmail);
+    return {
+      user: existing,
+      uid: existing.uid,
+      email: verifiedEmail,
+    };
   }
 
   try {
@@ -146,10 +186,38 @@ export async function verifyMagicLinkForSignup({
       email: verifiedEmail,
     };
   } catch (error) {
-    throw mapFirebaseAuthError(error);
+    const mapped = mapFirebaseAuthError(error);
+    const recovered = currentUserMatchingEmail(normalizedEmail);
+    if (recovered && isAlreadyUsedMagicLinkError(mapped)) {
+      const verifiedEmail = recovered.email?.trim().toLowerCase() || normalizedEmail;
+      await markPendingSignupVerified(verifiedEmail);
+      return {
+        user: recovered,
+        uid: recovered.uid,
+        email: verifiedEmail,
+      };
+    }
+    throw mapped;
   }
 }
 
+/** Resume signup Step 3 when Firebase already has the verified email session. */
+export async function resumeSignupIfAlreadyVerified(
+  email: string,
+): Promise<VerifySignupMagicLinkResult | null> {
+  const normalizedEmail = email.trim().toLowerCase();
+  const user = currentUserMatchingEmail(normalizedEmail);
+  if (!user) {
+    return null;
+  }
+  await markPendingSignupVerified(normalizedEmail);
+  return {
+    user,
+    uid: user.uid,
+    email: user.email?.trim().toLowerCase() || normalizedEmail,
+  };
+}
+
 export function isFirebaseMagicLink(linkUrl: string): boolean {
-  return checkIsFirebaseEmailSignInLink(linkUrl);
+  return isConsumableEmailSignInLink(linkUrl) || checkIsFirebaseEmailSignInLink(linkUrl);
 }

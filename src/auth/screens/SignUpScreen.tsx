@@ -33,6 +33,7 @@ import {
   isAlreadyExistsError,
   mapSignupCallableError,
 } from '@/auth/services/signup/clientSignupApi';
+import { isSignInNoClientMessage, SIGNUP_ACCOUNT_SETUP_MESSAGE } from '@/lib/firebase/appUsers';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
 
@@ -62,6 +63,7 @@ export function SignUpScreen() {
     completeClientRegistration,
     cancelPendingSignup,
     magicLinkError,
+    magicLinkVerifying,
     clearMagicLinkError,
   } = useAuth();
 
@@ -90,7 +92,12 @@ export function SignUpScreen() {
   const isDetailsStep = Boolean(pendingSignupUser);
   const waitingEmail = pendingAuth?.email || pendingMagicLinkEmail || '';
   const isWaitingStep = !isDetailsStep && pendingAuth?.mode === 'signup' && Boolean(waitingEmail);
-  const errorText = localError ?? magicLinkError;
+  const rawErrorText = localError ?? magicLinkError;
+  // Sign-in denial must never appear on the signup / registration screens.
+  const errorText =
+    rawErrorText && isSignInNoClientMessage(rawErrorText)
+      ? SIGNUP_ACCOUNT_SETUP_MESSAGE
+      : rawErrorText;
 
   async function onCheckEmailAndSendLink() {
     setLocalError(null);
@@ -316,20 +323,33 @@ export function SignUpScreen() {
                   : 'CREATE ACCOUNT'}
             </Text>
             <Text style={styles.title}>
-              {isDetailsStep ? 'Almost There' : isWaitingStep ? 'Check Your Inbox' : 'Join Godwit'}
+              {isDetailsStep
+                ? 'Almost There'
+                : isWaitingStep
+                  ? magicLinkVerifying
+                    ? 'Confirming Your Email'
+                    : 'Check Your Inbox'
+                  : 'Join Godwit'}
             </Text>
             <Text style={styles.subtitle}>
               {isDetailsStep
                 ? 'Your email is verified. Add your name and phone so your Godwit team can reach you.'
                 : isWaitingStep
-                  ? `We sent one link to ${waitingEmail}. Tap it on this phone. Godwit verifies it here and continues. You do not need a second email.`
+                  ? magicLinkVerifying
+                    ? 'Hold on while Godwit confirms the link from your email.'
+                    : `We sent one link to ${waitingEmail}. Tap it on this phone. Godwit verifies it here and continues. You do not need a second email.`
                   : 'No password. Enter your email and we’ll send a one-time link. Tapping it on this phone opens Godwit and continues automatically.'}
             </Text>
           </View>
 
           {isWaitingStep ? (
             <View style={styles.card}>
-              {errorText ? (
+              {magicLinkVerifying ? (
+                <View style={styles.verifyingRow}>
+                  <ActivityIndicator color={colors.forest} />
+                  <Text style={styles.verifyingHint}>Confirming your email link…</Text>
+                </View>
+              ) : errorText ? (
                 <Text style={styles.error} accessibilityRole="alert">
                   {errorText}
                 </Text>
@@ -831,6 +851,18 @@ const styles = StyleSheet.create({
   },
   hint: {
     marginTop: 12,
+    fontFamily: fontFamily.manrope.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.muted,
+  },
+  verifyingRow: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  verifyingHint: {
     fontFamily: fontFamily.manrope.regular,
     fontSize: 13,
     lineHeight: 18,
