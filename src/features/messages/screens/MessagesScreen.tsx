@@ -15,11 +15,8 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import Animated from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-
 import {
   useHomeTabBarScrollProps,
-  useSuppressAppHeader,
   useSuppressHomeTabBar,
 } from '@/features/home/tabBar/HomeTabBarVisibility';
 import { setChatVisible } from '@/features/messages/chatNavigation';
@@ -60,12 +57,10 @@ export function MessagesScreen() {
 }
 
 function MessagesContent() {
-  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const focused = useIsFocused();
   const tabBarScroll = useHomeTabBarScrollProps();
   const chat = useChat();
-  useSuppressAppHeader(true);
   const {
     session,
     conversation,
@@ -459,7 +454,6 @@ function MessagesContent() {
         initials={primary?.initials}
         extraCount={otherMembers.length}
         offline={disconnected}
-        topInset={insets.top}
       />
 
       {chat.enabled && session && disconnected ? (

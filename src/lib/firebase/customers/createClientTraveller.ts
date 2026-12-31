@@ -95,14 +95,15 @@ function validateInput(input: CreateClientTravellerInput): void {
   }
 
   const mobile = cleanMobile(input.mobile);
-  if (mobile) {
-    if (!/^\d{6,15}$/.test(mobile)) {
-      throw new CreateTravellerError('validation', 'Enter a valid mobile number (digits only).');
-    }
-    const countryCode = normalizeCountryCode(input.mobileCountryCode);
-    if (!countryCode || !/^\+\d{1,4}$/.test(countryCode)) {
-      throw new CreateTravellerError('validation', 'Country code is required.');
-    }
+  if (!mobile) {
+    throw new CreateTravellerError('validation', 'Mobile number is required.');
+  }
+  if (!/^\d{6,15}$/.test(mobile)) {
+    throw new CreateTravellerError('validation', 'Enter a valid mobile number (digits only).');
+  }
+  const countryCode = normalizeCountryCode(input.mobileCountryCode);
+  if (!countryCode || !/^\+\d{1,4}$/.test(countryCode)) {
+    throw new CreateTravellerError('validation', 'Country code is required.');
   }
 
   const altMobile = cleanMobile(input.altMobile);
@@ -111,7 +112,10 @@ function validateInput(input: CreateClientTravellerInput): void {
   }
 
   const email = input.email?.trim() ?? '';
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (!email) {
+    throw new CreateTravellerError('validation', 'Email is required.');
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new CreateTravellerError('validation', 'Enter a valid email address.');
   }
 
@@ -238,11 +242,11 @@ export async function createClientTraveller(
   const clientRef = doc(db, 'admins', aid, 'clients', cid);
 
   const formMobile = cleanMobile(input.mobile);
-  const mobileCountryCode = formMobile ? normalizeCountryCode(input.mobileCountryCode) : '';
-  const mobileHash = formMobile ? hashMobile(formMobile) : '';
+  const mobileCountryCode = normalizeCountryCode(input.mobileCountryCode);
+  const mobileHash = hashMobile(formMobile);
   const altMobile = cleanMobile(input.altMobile);
   const name = input.name.trim().toUpperCase();
-  const email = (input.email ?? '').trim();
+  const email = input.email.trim();
   const address = (input.address ?? '').trim();
   const relationship = (input.relationship ?? '').trim();
   const nationality = (input.nationality ?? '').trim();
@@ -291,7 +295,7 @@ export async function createClientTraveller(
     return customerId;
   };
 
-  let encryptedMobile: string | null = formMobile ? null : '';
+  let encryptedMobile: string | null = null;
 
   const attempt = async (): Promise<string> => {
     assertActiveAccount(aid, cid);
@@ -311,24 +315,22 @@ export async function createClientTraveller(
       throw new CreateTravellerError('client_inactive', 'Client is inactive');
     }
 
-    if (mobileHash) {
-      const existing = await getDocsFromServer(
-        query(customersRef, where('mobileHash', '==', mobileHash), limit(1)),
-      );
-      if (!existing.empty) {
-        const match = existing.docs[0]!;
-        if (match.id === customerId) {
-          return resolveExisting(match.data() as Record<string, unknown>);
-        }
-        const linked = isTravellerLinkedToClient(match.data(), cid) && !match.data().deleteUserFlag;
-        throw new CreateTravellerError(
-          'duplicate_mobile',
-          linked
-            ? 'A traveller with this mobile number is already in your travellers list.'
-            : 'A traveller with this mobile number already exists. Please contact your concierge.',
-          linked ? match.id : undefined,
-        );
+    const existing = await getDocsFromServer(
+      query(customersRef, where('mobileHash', '==', mobileHash), limit(1)),
+    );
+    if (!existing.empty) {
+      const match = existing.docs[0]!;
+      if (match.id === customerId) {
+        return resolveExisting(match.data() as Record<string, unknown>);
       }
+      const linked = isTravellerLinkedToClient(match.data(), cid) && !match.data().deleteUserFlag;
+      throw new CreateTravellerError(
+        'duplicate_mobile',
+        linked
+          ? 'A traveller with this mobile number is already in your travellers list.'
+          : 'A traveller with this mobile number already exists. Please contact your concierge.',
+        linked ? match.id : undefined,
+      );
     }
 
     if (encryptedMobile === null) {

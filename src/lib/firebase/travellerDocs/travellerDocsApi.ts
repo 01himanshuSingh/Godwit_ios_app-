@@ -7,7 +7,7 @@
  * Encryption key never used here for writes — Functions encrypt dates server-side.
  */
 
-import { format } from 'date-fns';
+import { format, isAfter, startOfDay } from 'date-fns';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Crypto from 'expo-crypto';
 
@@ -56,8 +56,11 @@ function assertDates(issueDate: Date, expiryEnd: Date): void {
   if (!(expiryEnd instanceof Date) || Number.isNaN(expiryEnd.getTime())) {
     throw new Error('Expiry date is required.');
   }
-  if (expiryEnd.getTime() < issueDate.getTime()) {
-    throw new Error('Expiry date must be on or after the issue date.');
+  if (isAfter(startOfDay(issueDate), startOfDay(new Date()))) {
+    throw new Error('Issue date can’t be in the future.');
+  }
+  if (startOfDay(expiryEnd).getTime() <= startOfDay(issueDate).getTime()) {
+    throw new Error('Expiry date must be after the issue date.');
   }
 }
 

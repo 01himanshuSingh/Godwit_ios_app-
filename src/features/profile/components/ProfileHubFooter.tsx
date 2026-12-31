@@ -10,7 +10,9 @@ import { fontFamily } from '@/ui/tokens/typography';
 
 type ProfileHubFooterProps = {
   isSigningOut?: boolean;
+  isDeletingAccount?: boolean;
   onSignOut?: () => void;
+  onDeleteAccount?: () => void;
   onTermsPress?: () => void;
   onPrivacyPress?: () => void;
   onJurisdictionPress?: () => void;
@@ -18,31 +20,56 @@ type ProfileHubFooterProps = {
 
 export function ProfileHubFooter({
   isSigningOut,
+  isDeletingAccount,
   onSignOut,
+  onDeleteAccount,
   onTermsPress,
   onPrivacyPress,
   onJurisdictionPress,
 }: ProfileHubFooterProps) {
+  const busy = Boolean(isSigningOut || isDeletingAccount);
+
   return (
     <View style={styles.root}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Sign Out"
-        disabled={isSigningOut}
-        onPress={onSignOut}
-        style={styles.signOutPressable}
-      >
-        <View style={styles.signOutRow}>
-          {isSigningOut ? (
-            <ActivityIndicator size="small" color="#8B3A3A" />
-          ) : (
-            <>
-              <Feather name="log-out" size={14} color="#8B3A3A" />
-              <Text style={styles.signOutLabel}>Sign Out</Text>
-            </>
-          )}
-        </View>
-      </Pressable>
+      <View style={styles.actions}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Sign Out"
+          disabled={busy}
+          onPress={onSignOut}
+          style={styles.actionPressable}
+        >
+          <View style={[styles.actionButton, styles.signOutButton, busy && styles.actionDisabled]}>
+            {isSigningOut ? (
+              <ActivityIndicator size="small" color={colors.forest} />
+            ) : (
+              <>
+                <Feather name="log-out" size={15} color={colors.forest} />
+                <Text style={styles.signOutLabel}>Sign Out</Text>
+              </>
+            )}
+          </View>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Delete Account"
+          disabled={busy}
+          onPress={onDeleteAccount}
+          style={styles.actionPressable}
+        >
+          <View style={[styles.actionButton, styles.deleteButton, busy && styles.actionDisabled]}>
+            {isDeletingAccount ? (
+              <ActivityIndicator size="small" color="#8B3A3A" />
+            ) : (
+              <>
+                <Feather name="slash" size={15} color="#8B3A3A" />
+                <Text style={styles.deleteLabel}>Delete Account</Text>
+              </>
+            )}
+          </View>
+        </Pressable>
+      </View>
 
       <View style={styles.legalRow}>
         <Pressable onPress={onTermsPress} hitSlop={6}>
@@ -71,20 +98,43 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingBottom: 8,
   },
-  signOutPressable: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+  actions: {
+    width: '100%',
+    gap: 10,
   },
-  signOutRow: {
+  actionPressable: {
+    width: '100%',
+  },
+  actionButton: {
+    minHeight: 48,
+    borderRadius: 999,
+    borderWidth: 1,
+    backgroundColor: colors.card,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
-    minHeight: 24,
+    paddingHorizontal: 16,
+  },
+  signOutButton: {
+    borderColor: colors.forest,
+  },
+  deleteButton: {
+    borderColor: '#8B3A3A',
+  },
+  actionDisabled: {
+    opacity: 0.55,
   },
   signOutLabel: {
     fontFamily: fontFamily.manrope.medium,
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 14,
+    lineHeight: 18,
+    color: colors.forest,
+  },
+  deleteLabel: {
+    fontFamily: fontFamily.manrope.medium,
+    fontSize: 14,
+    lineHeight: 18,
     color: '#8B3A3A',
   },
   legalRow: {

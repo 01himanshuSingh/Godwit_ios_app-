@@ -11,6 +11,7 @@ import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-n
 import { useAuth } from '@/auth/providers/AuthProvider';
 import { useHomeTabBarBottomInset } from '@/features/home/components/HomeTabBar';
 import { useHomeTabBarScrollProps } from '@/features/home/tabBar/HomeTabBarVisibility';
+import { DeleteAccountConfirmCard } from '@/features/profile/components/DeleteAccountConfirmCard';
 import { ProfileAccountCard } from '@/features/profile/components/ProfileAccountCard';
 import { ProfileExceptionCard } from '@/features/profile/components/ProfileExceptionCard';
 import { ProfileHubFooter } from '@/features/profile/components/ProfileHubFooter';
@@ -26,9 +27,11 @@ import {
   PROFILE_MENU_GROUPS,
   type ProfileMenuSectionId,
 } from '@/features/profile/menu/profileMenuItems';
+import { deleteMyClientAccount, mapDeleteAccountError } from '@/lib/firebase/appUsers';
 import { getClientProfileSafe } from '@/lib/firebase/clients';
 import { classifyProfileLoadError } from '@/lib/firebase/clients/mapProfileLoadError';
 import { useActiveClientProfile } from '@/lib/session/useActiveClientProfile';
+import { showToast } from '@/ui/feedback/feedbackStore';
 import { isScreenBooting, ScreenBootLoader } from '@/ui/loading';
 import { colors } from '@/ui/tokens/colors';
 import { fontFamily } from '@/ui/tokens/typography';
@@ -54,6 +57,8 @@ export function ProfileScreen() {
   const tabBarScroll = useHomeTabBarScrollProps();
   const tabBarBottomInset = useHomeTabBarBottomInset();
   const [signingOut, setSigningOut] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   const pagePad = width < 360 ? 16 : width >= 768 ? 40 : 24;
   const contentMax = Math.min(width, width >= 768 ? 680 : width);
@@ -124,6 +129,51 @@ export function ProfileScreen() {
     })();
   }, [queryClient, router, signOut]);
 
+  const onDeleteAccount = useCallback(() => {
+    if (signingOut || deletingAccount) return;
+    setConfirmDelete(true);
+  }, [deletingAccount, signingOut]);
+
+  const onCancelDelete = useCallback(() => {
+    if (deletingAccount) return;
+    setConfirmDelete(false);
+  }, [deletingAccount]);
+
+  const onConfirmDelete = useCallback(() => {
+    void (async () => {
+      if (deletingAccount) return;
+      setDeletingAccount(true);
+      try {
+        const result = await deleteMyClientAccount();
+        if (!result.ok) {
+          throw new Error('Couldn’t close this account. Please try again.');
+        }
+      } catch (error) {
+        showToast({
+          title: 'Couldn’t Close Account',
+          message: mapDeleteAccountError(error),
+          tone: 'error',
+        });
+        setDeletingAccount(false);
+        return;
+      }
+
+      setConfirmDelete(false);
+      showToast({
+        title: 'Account Closed',
+        message: 'App access is closed. Godwit still keeps your travel records.',
+        tone: 'success',
+      });
+      try {
+        await signOut();
+        queryClient.clear();
+        router.replace('/(auth)/sign-in');
+      } finally {
+        setDeletingAccount(false);
+      }
+    })();
+  }, [deletingAccount, queryClient, router, signOut]);
+
   const showIdentityCard = Boolean(client);
   const showException = !isHydrating && !isPending && !showIdentityCard;
 
@@ -140,69 +190,87 @@ export function ProfileScreen() {
   }
 
   return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={[
-        styles.scrollContent,
-        {
-          paddingHorizontal: pagePad,
-          paddingBottom: tabBarBottomInset,
-          maxWidth: contentMax,
-          alignSelf: 'center',
-          width: '100%',
-        },
-      ]}
-      showsVerticalScrollIndicator={false}
-      onScroll={tabBarScroll.onScroll}
-      scrollEventThrottle={tabBarScroll.scrollEventThrottle}
-    >
-      <View style={styles.hero}>
-        <View style={styles.heroTitleRow}>
-          <Text style={styles.title} accessibilityRole="header">
-            Profile
-          </Text>
-          {showLedgerBadge ? (
-            <View style={styles.ledgerBadge}>
-              <Text style={styles.ledgerBadgeLabel} numberOfLines={1}>
-                LEDGER INTEGRATION PREVIEW — OPTIONAL
-              </Text>
-            </View>
-          ) : null}
+    <View style={styles.screen}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingHorizontal: pagePad,
+            paddingBottom: tabBarBottomInset,
+            maxWidth: contentMax,
+            alignSelf: 'center',
+            width: '100%',
+          },
+        ]}
+        showsVerticalScrollIndicator={false}
+        onScroll={tabBarScroll.onScroll}
+        scrollEventThrottle={tabBarScroll.scrollEventThrottle}
+      >
+        <View style={styles.hero}>
+          <View style={styles.heroTitleRow}>
+            <Text style={styles.title} accessibilityRole="header">
+              Profile
+            </Text>
+            {showLedgerBadge ? (
+              <View style={styles.ledgerBadge}>
+                <Text style={styles.ledgerBadgeLabel} numberOfLines={1}>
+                  LEDGER INTEGRATION PREVIEW — OPTIONAL
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          <Text style={styles.heroSubtitle}>Private Client Desk & Ledger Portal</Text>
         </View>
-        <Text style={styles.heroSubtitle}>Private Client Desk & Ledger Portal</Text>
-      </View>
 
-      {!hasScope ? <ProfileExceptionCard variant="missing_scope" /> : null}
+        {!hasScope ? <ProfileExceptionCard variant="missing_scope" /> : null}
 
-      {hasScope && showException ? (
-        <ProfileExceptionCard
-          variant={errorKind === 'not_found' ? 'not_found' : 'load_error'}
-          isRetrying={isFetching}
-          onRetry={() => void refetch()}
+        {hasScope && showException ? (
+          <ProfileExceptionCard
+            variant={errorKind === 'not_found' ? 'not_found' : 'load_error'}
+            isRetrying={isFetching}
+            onRetry={() => void refetch()}
+          />
+        ) : null}
+
+        {showIdentityCard && client ? (
+          <ProfileAccountCard
+            familyLabel={client.familyLabel?.trim() || ''}
+            displayName={client.displayName?.trim() || ''}
+            contactEmail={client.contactEmail?.trim() || null}
+            accountRole={client.accountRole?.trim() || null}
+            directorName={client.directorName?.trim() || null}
+            directorTitle={client.directorTitle?.trim() || null}
+          />
+        ) : null}
+
+        <ProfileMenuCard groups={menuGroups ?? []} />
+
+        <ProfileSupportCard onOpenSupport={() => openSection('support')} />
+
+        <ProfileHubFooter
+          isSigningOut={signingOut}
+          isDeletingAccount={deletingAccount}
+          onSignOut={onSignOut}
+          onDeleteAccount={onDeleteAccount}
         />
-      ) : null}
+      </ScrollView>
 
-      {showIdentityCard && client ? (
-        <ProfileAccountCard
-          familyLabel={client.familyLabel?.trim() || ''}
-          displayName={client.displayName?.trim() || ''}
-          contactEmail={client.contactEmail?.trim() || null}
-          accountRole={client.accountRole?.trim() || null}
-          directorName={client.directorName?.trim() || null}
-          directorTitle={client.directorTitle?.trim() || null}
-        />
-      ) : null}
-
-      <ProfileMenuCard groups={menuGroups ?? []} />
-
-      <ProfileSupportCard onOpenSupport={() => openSection('support')} />
-
-      <ProfileHubFooter isSigningOut={signingOut} onSignOut={onSignOut} />
-    </ScrollView>
+      <DeleteAccountConfirmCard
+        visible={confirmDelete}
+        deleting={deletingAccount}
+        onCancel={onCancelDelete}
+        onConfirm={onConfirmDelete}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
   scroll: {
     flex: 1,
     backgroundColor: colors.background,

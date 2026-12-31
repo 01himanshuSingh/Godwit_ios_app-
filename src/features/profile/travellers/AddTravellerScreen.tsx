@@ -21,6 +21,7 @@ import {
 import { GodwitAlert as Alert } from '@/ui/feedback/feedbackStore';
 
 import { ProfileSectionShell } from '@/features/profile/components/ProfileSectionShell';
+import { TravellerPhoneField } from '@/features/profile/travellers/components/TravellerPhoneField';
 import {
   DEFAULT_TRAVELLER_PHONE_COUNTRY_CODE,
   TRAVELLER_PHONE_COUNTRY_OPTIONS,
@@ -60,9 +61,9 @@ const RELATIONSHIP_OPTIONS = [
   'Other',
 ].map((label) => ({ id: label, label }));
 
-function optionalMobile(value: string): string | null {
+function requireMobile(value: string): string | null {
   const cleaned = value.replace(/\s+/g, '').trim();
-  if (!cleaned) return null;
+  if (!cleaned) return 'Mobile number is required.';
   if (!/^\d{6,15}$/.test(cleaned)) return 'Enter a valid mobile number (digits only).';
   return null;
 }
@@ -74,9 +75,9 @@ function requireCountryCode(value: string): string | null {
   return null;
 }
 
-function optionalEmail(value: string): string | null {
+function requireEmail(value: string): string | null {
   const email = value.trim();
-  if (!email) return null;
+  if (!email) return 'Email is required.';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'Enter a valid email address.';
   return null;
 }
@@ -249,13 +250,9 @@ function AddTravellerForm({
     const nextErrors: FieldErrors = {};
     const cleanedAlt = altMobile.replace(/\s+/g, '');
     setError(nextErrors, 'name', requireText(name, 'Full name'));
-    setError(nextErrors, 'email', optionalEmail(email));
-    setError(
-      nextErrors,
-      'mobileCountryCode',
-      mobile.trim() ? requireCountryCode(mobileCountryCode) : null,
-    );
-    setError(nextErrors, 'mobile', optionalMobile(mobile));
+    setError(nextErrors, 'email', requireEmail(email));
+    setError(nextErrors, 'mobileCountryCode', requireCountryCode(mobileCountryCode));
+    setError(nextErrors, 'mobile', requireMobile(mobile));
     setError(nextErrors, 'dob', optionalDob(dob));
     setError(
       nextErrors,
@@ -284,9 +281,9 @@ function AddTravellerForm({
       }
       mutate({
         name,
-        email,
-        mobile,
-        mobileCountryCode,
+        email: email.trim(),
+        mobile: mobile.replace(/\s+/g, '').trim(),
+        mobileCountryCode: mobileCountryCode.trim(),
         dob,
         relationship,
         nationality,
@@ -446,37 +443,24 @@ function AddTravellerForm({
             Contact Details
           </Text>
 
-          <OptionSelectField
-            label="Country code"
-            options={TRAVELLER_PHONE_COUNTRY_OPTIONS}
-            value={mobileCountryCode}
-            onChange={(next) => {
+          <TravellerPhoneField
+            countryCode={mobileCountryCode}
+            onChangeCountryCode={(next) => {
               setMobileCountryCode(next);
               clearError('mobileCountryCode');
             }}
-            placeholder="Select country code"
-            emitId
-            error={errors.mobileCountryCode ?? null}
-          />
-
-          <RequestFormField
-            label="Mobile (optional)"
-            value={mobile}
-            onChangeText={(text) => {
+            phone={mobile}
+            onChangePhone={(text) => {
               setMobile(text.replace(/[^\d\s]/g, ''));
               clearError('mobile');
             }}
-            placeholder="National number"
-            autoCapitalize="none"
-            keyboardType="phone-pad"
-            autoCorrect={false}
+            options={TRAVELLER_PHONE_COUNTRY_OPTIONS}
             editable={!locked}
-            helperText="Leave blank for a child or a traveller without their own mobile number."
-            error={errors.mobile ?? null}
+            error={errors.mobileCountryCode ?? errors.mobile ?? null}
           />
 
           <RequestFormField
-            label="Email (optional)"
+            label="Email"
             value={email}
             onChangeText={(text) => {
               setEmail(text);

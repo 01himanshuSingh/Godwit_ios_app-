@@ -1,5 +1,6 @@
 export type { AppUserProfile, AppUserRole, AppUserStatus } from './appUserTypes';
 export { assertRegisteredClientEmail } from './assertRegisteredClientEmail';
+export { deleteMyClientAccount, mapDeleteAccountError } from './deleteMyClientAccount';
 export {
   validateClientAccess,
   isSignInNoClientMessage,

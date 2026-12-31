@@ -11,21 +11,18 @@ type ChatScreenHeaderProps = {
   initials?: string;
   extraCount?: number;
   offline?: boolean;
-  /** Safe-area top inset. Messages owns this bar after the global chrome is hidden. */
-  topInset?: number;
 };
 
-/** Conversation bar for the Messages tab. */
+/** Conversation identity under the shared Godwit chrome header. */
 export function ChatScreenHeader({
   name,
   status,
   initials,
   extraCount = 0,
   offline = false,
-  topInset = 0,
 }: ChatScreenHeaderProps) {
   return (
-    <View style={[styles.bar, { paddingTop: topInset + 8 }]} accessibilityRole="header">
+    <View style={styles.bar} accessibilityRole="header">
       <View style={styles.avatars}>
         <MessageAvatar initials={initials || 'G'} />
         {extraCount > 0 ? (
@@ -56,6 +53,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     minHeight: 56,
+    paddingTop: 8,
     paddingBottom: 10,
     paddingHorizontal: 16,
     backgroundColor: colors.background,

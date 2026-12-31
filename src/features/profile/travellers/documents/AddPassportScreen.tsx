@@ -19,11 +19,11 @@ import { GodwitAlert as Alert } from '@/ui/feedback/feedbackStore';
 
 import { ProfileSectionShell } from '@/features/profile/components/ProfileSectionShell';
 import { promptPickTravellerDocFile } from '@/features/profile/travellers/documents/pickTravellerDocFile';
-import { DateFieldPicker } from '@/features/requests/components/DateFieldPicker';
+import { TravelDocDatesField } from '@/features/profile/travellers/documents/TravelDocDatesField';
+import { travelDocDateError } from '@/features/profile/travellers/documents/travelDocDates';
 import { requestFormLayoutForWidth } from '@/features/requests/shared/requestFormLayout';
 import {
   firstFieldError,
-  requireDate,
   setError,
   type FieldErrors,
 } from '@/features/requests/shared/validateRequestForm';
@@ -102,17 +102,9 @@ export function AddPassportScreen() {
     }
     const next: FieldErrors = {};
     if (!file) setError(next, 'file', 'Passport file is required.');
-    setError(next, 'issueDate', requireDate(issueDate, 'Issue date'));
-    setError(next, 'expiryEnd', requireDate(expiryEnd, 'Expiry date'));
-    if (
-      issueDate &&
-      expiryEnd &&
-      !next.issueDate &&
-      !next.expiryEnd &&
-      expiryEnd.getTime() < issueDate.getTime()
-    ) {
-      setError(next, 'expiryEnd', 'Expiry date must be on or after the issue date.');
-    }
+    const dateErrors = travelDocDateError('passport', issueDate, expiryEnd);
+    setError(next, 'issueDate', dateErrors.issueDate);
+    setError(next, 'expiryEnd', dateErrors.expiryEnd);
     setErrors(next);
     const first = firstFieldError(next);
     if (first) {
@@ -151,29 +143,18 @@ export function AddPassportScreen() {
           {errors.file ? <Text style={styles.error}>{errors.file}</Text> : null}
         </View>
 
-        <DateFieldPicker
-          label="Issue date"
-          value={issueDate}
-          onChange={(next) => {
-            setIssueDate(next);
+        <TravelDocDatesField
+          kind="passport"
+          issueDate={issueDate}
+          expiryDate={expiryEnd}
+          onChange={({ issueDate: nextIssue, expiryDate: nextExpiry }) => {
+            setIssueDate(nextIssue);
+            setExpiryEnd(nextExpiry);
             clearError('issueDate');
-          }}
-          placeholder="Select issue date"
-          variant="dayMonthYear"
-          maximumDate={new Date()}
-          error={errors.issueDate ?? null}
-        />
-
-        <DateFieldPicker
-          label="Expiry date"
-          value={expiryEnd}
-          onChange={(next) => {
-            setExpiryEnd(next);
             clearError('expiryEnd');
           }}
-          placeholder="Select expiry date"
-          variant="dayMonthYear"
-          error={errors.expiryEnd ?? null}
+          issueError={errors.issueDate ?? null}
+          expiryError={errors.expiryEnd ?? null}
         />
 
         <Pressable

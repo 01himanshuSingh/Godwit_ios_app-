@@ -5,8 +5,8 @@
 
 export type CreateClientTravellerInput = {
   name: string;
-  email?: string;
-  /** Optional bare national number (no dial code), as in the CRM. */
+  email: string;
+  /** Bare national number (no dial code), as in the CRM. */
   mobile: string;
   /** Dial code e.g. "+91". */
   mobileCountryCode: string;
